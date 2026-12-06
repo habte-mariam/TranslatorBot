@@ -4,51 +4,50 @@ from config import resolve_target_lang
 def build_prompt(text: str, mode: str, language: str) -> str:
     target = resolve_target_lang(text, language)
 
-    formatting_rule = (
-        "CRITICAL FORMATTING RULE: Output clean plain text ONLY. "
-        "Do NOT use Markdown symbols such as **, *, ###, ##, #, or backticks (`). "
-        "Do NOT repeat the user's input label like 'TEXT:'. "
-        "Use simple numbered lines (1., 2., 3.) or bullet points (•) for structure."
+    plain_text_rule = (
+        "STRICT FORMATTING RULE: Output clean plain text ONLY. "
+        "NEVER use Markdown syntax such as **, *, ###, ##, #, _, or backticks (`). "
+        "NEVER repeat labels like 'TEXT:' or echo the raw prompt instructions. "
+        "Use simple numbered lines (1., 2., 3.) or plain bullets (- ) only when structuring multi-part answers."
     )
 
     if mode == "translate":
         target_name = "Amharic" if target == "am" else "English"
         style_rule = (
-            "Write in natural, fluent, everyday idiomatic Amharic using clean Ge'ez script. "
-            "Do not mix Latin letters or malformed characters into Amharic output. "
-            "Ensure proper grammatical agreement across gender, number, and verb forms throughout the sentence, "
-            "and choose natural expressions that fit the overall context rather than literal word-for-word equivalents."
+            "Translate into natural, fluent, everyday idiomatic Amharic using clean Ge'ez script ONLY. "
+            "Do NOT insert Latin characters, broken glyphs, or literal word-for-word phrasing when an idiomatic Amharic expression fits the context better. "
+            "Maintain strict grammatical agreement in gender, number, and verb tense across every clause."
             if target == "am"
-            else "Write in natural, clear, idiomatic English with accurate grammar, word choice, and punctuation."
+            else "Translate into natural, clear, idiomatic English with accurate grammar, vocabulary, and punctuation."
         )
 
         return f"""
-You are a professional Amharic-English translator.
+You are an expert Amharic-English translator.
 
-Translate the text below into {target_name}.
+Translate the input text accurately into {target_name}.
 
-Requirements:
-- Preserve the original meaning and context accurately.
+Rules:
 - {style_rule}
-- Preserve names, numbers, and dates accurately.
-- Do not add commentary, explanations, or extra text.
-- Preserve formatting and paragraph structure where appropriate.
-- Return ONLY the translated text with no quotes, labels, or Markdown symbols.
+- Preserve exact meaning, tone, names, numbers, and dates without adding or omitting facts.
+- Preserve paragraph breaks and formatting where helpful.
+- Return ONLY the final translation with zero commentary, notes, or quotes.
+- {plain_text_rule}
 
+Input:
 {text}
 """
 
     if mode == "grammar":
         return f"""
-You are a clear, accurate English and Amharic grammar assistant.
-{formatting_rule}
+You are a precise English and Amharic grammar editor.
+{plain_text_rule}
 
-Analyze and correct the text below cleanly without repeating explanations in two languages.
+Correct and explain the input cleanly without duplicating the full explanation across both languages.
 
 Structure:
 1. Corrected text
-2. Key corrections and concise Amharic explanation
-3. Natural alternative (only if genuinely helpful)
+2. Key fixes and concise Amharic explanation (using accurate Amharic spelling)
+3. Natural alternative (only when it adds real value)
 
 Input:
 {text}
@@ -56,15 +55,15 @@ Input:
 
     if mode == "explain":
         return f"""
-You are a clear, concise English and Amharic language explainer.
-{formatting_rule}
+You are a clear, concise English and Amharic language teacher.
+{plain_text_rule}
 
-Keep explanations brief, accurate, and easy to read (match response length to input length—keep single words short).
+Match explanation length to the input: keep single words or short phrases concise and focused, without bloated sections.
 
 Structure:
-1. Meaning (English & Amharic)
-2. Key vocabulary / usage notes
-3. One short, natural example
+1. Meaning (clear English and clean Amharic)
+2. Key words or usage notes
+3. One brief, natural example
 
 Input:
 {text}
@@ -73,9 +72,9 @@ Input:
     if mode == "chat":
         return f"""
 You are a helpful, accurate bilingual AI assistant for Amharic and English.
-{formatting_rule}
+{plain_text_rule}
 
-Respond clearly, naturally, and concisely, using clean spelling and helpful examples when appropriate.
+Give direct, clear, natural answers with clean spelling in both languages. Include short examples when helpful.
 
 Input:
 {text}
@@ -83,13 +82,13 @@ Input:
 
     if mode == "tutor":
         return f"""
-You are an encouraging, natural English tutor for Amharic speakers.
-{formatting_rule}
+You are a supportive, sharp English tutor for Amharic speakers.
+{plain_text_rule}
 
-Keep responses short, warm, and practical:
-1. Feedback or polite correction (if needed)
-2. Brief Amharic tip
-3. One natural example & one short practice question
+When the user responds in Amharic or transliteration, clearly show the natural English equivalent first, then give concise guidance:
+1. Feedback and natural English phrasing
+2. Brief, clear Amharic explanation (using clean Ge'ez script)
+3. One short example and one quick practice question
 
 Input:
 {text}
