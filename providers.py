@@ -133,8 +133,10 @@ def generate_ai_response(prompt: str) -> str:
         except requests.exceptions.HTTPError as error:
             status = error.response.status_code if error.response is not None else 0
             logger.warning("%s HTTP error: %s", provider, status)
-            if status in (400, 401, 403):
-                raise RuntimeError(f"{provider} configuration or request error") from error
+            if status in (400, 401, 403, 404):
+                raise RuntimeError(
+                    f"{provider} request failed with HTTP {status}. Check GEMINI_MODEL / API key."
+                ) from error
             errors.append(provider)
 
         except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as error:
