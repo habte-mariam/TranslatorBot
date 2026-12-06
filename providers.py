@@ -46,7 +46,7 @@ def translate_with_openai(prompt: str) -> str:
     }
     payload = {
         "model": OPENAI_MODEL,
-        "temperature": 0.2,
+        "temperature": 0.1,
         "messages": [
             {
                 "role": "system",
@@ -88,7 +88,7 @@ def translate_with_gemini(prompt: str) -> str:
     }
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.2},
+        "generationConfig": {"temperature": 0.1},
     }
 
     response = requests.post(url, headers=headers, json=payload, timeout=API_TIMEOUT)
