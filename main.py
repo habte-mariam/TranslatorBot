@@ -1,3 +1,4 @@
+import asyncio
 import logging
 
 from telegram.ext import (
@@ -35,6 +36,10 @@ def main() -> None:
     init_db()
     health_server = start_health_server()
 
+    # Python 3.14 ላይ event loop በራሱ አይፈጠርም፤ run_polling ከመጥራቱ በፊት መፍጠር ያስፈልጋል።
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+
     application = (
         ApplicationBuilder()
         .token(BOT_TOKEN)
@@ -68,6 +73,7 @@ def main() -> None:
         if health_server is not None:
             health_server.shutdown()
             health_server.server_close()
+        loop.close()
 
 
 if __name__ == "__main__":
