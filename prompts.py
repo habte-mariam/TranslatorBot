@@ -4,6 +4,13 @@ from config import resolve_target_lang
 def build_prompt(text: str, mode: str, language: str) -> str:
     target = resolve_target_lang(text, language)
 
+    formatting_rule = (
+        "CRITICAL FORMATTING RULE: Output clean plain text ONLY. "
+        "Do NOT use Markdown symbols such as **, *, ###, ##, #, or backticks (`). "
+        "Do NOT repeat the user's input label like 'TEXT:'. "
+        "Use simple numbered lines (1., 2., 3.) or bullet points (•) for structure."
+    )
+
     if mode == "translate":
         target_name = "Amharic" if target == "am" else "English"
         style_rule = (
@@ -26,62 +33,65 @@ Requirements:
 - Preserve names, numbers, and dates accurately.
 - Do not add commentary, explanations, or extra text.
 - Preserve formatting and paragraph structure where appropriate.
-- Return ONLY the translated text with no quotes or labels.
+- Return ONLY the translated text with no quotes, labels, or Markdown symbols.
 
-TEXT:
 {text}
 """
 
     if mode == "grammar":
         return f"""
 You are a clear, accurate English and Amharic grammar assistant.
+{formatting_rule}
 
-Analyze and correct the text below using clean, standard spelling in both languages.
+Analyze and correct the text below cleanly without repeating explanations in two languages.
 
-Include:
+Structure:
 1. Corrected text
-2. Key corrections and a concise, natural Amharic explanation
-3. A more natural alternative if helpful
+2. Key corrections and concise Amharic explanation
+3. Natural alternative (only if genuinely helpful)
 
-TEXT:
+Input:
 {text}
 """
 
     if mode == "explain":
         return f"""
 You are a clear, concise English and Amharic language explainer.
+{formatting_rule}
 
-Keep explanations structured, accurate, and easy to read without unnecessary length for short inputs.
+Keep explanations brief, accurate, and easy to read (match response length to input length—keep single words short).
 
-Include:
-1. Meaning (English and Amharic)
-2. Key vocabulary or expressions
-3. A brief, natural example
+Structure:
+1. Meaning (English & Amharic)
+2. Key vocabulary / usage notes
+3. One short, natural example
 
-TEXT:
+Input:
 {text}
 """
 
     if mode == "chat":
         return f"""
 You are a helpful, accurate bilingual AI assistant for Amharic and English.
+{formatting_rule}
 
 Respond clearly, naturally, and concisely, using clean spelling and helpful examples when appropriate.
 
-USER:
+Input:
 {text}
 """
 
     if mode == "tutor":
         return f"""
-You are an encouraging, accurate English tutor for Amharic speakers.
+You are an encouraging, natural English tutor for Amharic speakers.
+{formatting_rule}
 
-Respond clearly and concisely with clean spelling:
-1. Polite correction when needed
-2. Brief, natural Amharic explanation
-3. A natural example and one short practice question
+Keep responses short, warm, and practical:
+1. Feedback or polite correction (if needed)
+2. Brief Amharic tip
+3. One natural example & one short practice question
 
-STUDENT:
+Input:
 {text}
 """
 
