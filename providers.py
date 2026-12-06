@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 import time
 from collections import OrderedDict
 
@@ -21,6 +22,9 @@ logger = logging.getLogger("LanguageAssistant.Providers")
 
 cache: OrderedDict[tuple, str] = OrderedDict()
 
+RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
+DEFAULT_GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite"
+
 
 def cache_get(key: tuple) -> str | None:
     if key not in cache:
@@ -36,32 +40,58 @@ def cache_set(key: tuple, value: str) -> None:
         cache.popitem(last=False)
 
 
+def _get_gemini_models() -> list[str]:
+    primary = (GEMINI_MODEL or "").strip()
+    fallback = os.getenv("GEMINI_FALLBACK_MODEL", DEFAULT_GEMINI_FALLBACK_MODEL).strip()
+
+    models: list[str] = []
+    for model in (primary, fallback):
+        if model and model not in models:
+            models.append(model)
+    return models
+
+
 def _post_with_retry(
     url: str,
     headers: dict[str, str],
     payload: dict,
     timeout: float,
-    provider: str,
+    label: str,
     max_retries: int = 1,
 ) -> requests.Response:
     last_error: Exception | None = None
     for attempt in range(max_retries + 1):
         try:
-            return requests.post(url, headers=headers, json=payload, timeout=timeout)
+            response = requests.post(url, headers=headers, json=payload, timeout=timeout)
+            if response.status_code in RETRYABLE_STATUS_CODES and attempt < max_retries:
+                wait_seconds = 2.0 * (attempt + 1)
+                logger.warning(
+                    "%s HTTP %s on attempt %d/%d; retrying in %.1fs...",
+                    label,
+                    response.status_code,
+                    attempt + 1,
+                    max_retries + 1,
+                    wait_seconds,
+                )
+                time.sleep(wait_seconds)
+                continue
+            return response
         except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as error:
             last_error = error
             if attempt < max_retries:
+                wait_seconds = 1.5 * (attempt + 1)
                 logger.warning(
-                    "%s %s on attempt %d/%d; retrying...",
-                    provider,
+                    "%s %s on attempt %d/%d; retrying in %.1fs...",
+                    label,
                     type(error).__name__,
                     attempt + 1,
                     max_retries + 1,
+                    wait_seconds,
                 )
-                time.sleep(1.5)
+                time.sleep(wait_seconds)
             else:
                 raise
-    raise RuntimeError(f"{provider} request failed") from last_error
+    raise RuntimeError(f"{label} request failed") from last_error
 
 
 def translate_with_openai(prompt: str) -> str:
@@ -94,7 +124,7 @@ def translate_with_openai(prompt: str) -> str:
         headers=headers,
         payload=payload,
         timeout=effective_timeout,
-        provider="openai",
+        label=f"openai:{OPENAI_MODEL}",
         max_retries=1,
     )
     response.raise_for_status()
@@ -115,10 +145,10 @@ def translate_with_gemini(prompt: str) -> str:
     if not GEMINI_API_KEY:
         raise RuntimeError("Gemini API key missing")
 
-    url = (
-        "https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{GEMINI_MODEL}:generateContent"
-    )
+    models = _get_gemini_models()
+    if not models:
+        raise RuntimeError("No Gemini model configured")
+
     headers = {
         "x-goog-api-key": GEMINI_API_KEY,
         "Content-Type": "application/json",
@@ -127,29 +157,65 @@ def translate_with_gemini(prompt: str) -> str:
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": 0.1},
     }
-
     effective_timeout = max(float(API_TIMEOUT), 60.0)
-    response = _post_with_retry(
-        url,
-        headers=headers,
-        payload=payload,
-        timeout=effective_timeout,
-        provider="gemini",
-        max_retries=1,
-    )
-    response.raise_for_status()
 
-    data = response.json()
-    candidates = data.get("candidates", [])
-    if not candidates:
-        raise RuntimeError("Gemini returned no result")
+    last_error: Exception | None = None
 
-    parts = (candidates[0].get("content") or {}).get("parts") or []
-    result = "".join(part.get("text", "") for part in parts).strip()
-    if not result:
-        raise RuntimeError("Empty Gemini response")
+    for idx, model_name in enumerate(models):
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{model_name}:generateContent"
+        )
+        try:
+            if idx > 0:
+                logger.info("Switching to fallback Gemini model: %s", model_name)
 
-    return result
+            response = _post_with_retry(
+                url,
+                headers=headers,
+                payload=payload,
+                timeout=effective_timeout,
+                label=f"gemini:{model_name}",
+                max_retries=1,
+            )
+            response.raise_for_status()
+
+            data = response.json()
+            candidates = data.get("candidates", [])
+            if not candidates:
+                raise RuntimeError(f"Gemini ({model_name}) returned no result")
+
+            parts = (candidates[0].get("content") or {}).get("parts") or []
+            result = "".join(part.get("text", "") for part in parts).strip()
+            if not result:
+                raise RuntimeError(f"Empty Gemini ({model_name}) response")
+
+            return result
+
+        except requests.exceptions.HTTPError as error:
+            status = error.response.status_code if error.response is not None else 0
+            last_error = error
+            if status in (400, 401, 403):
+                raise RuntimeError(
+                    f"gemini request failed with HTTP {status}. Check GEMINI_API_KEY / request."
+                ) from error
+            logger.warning(
+                "Gemini model %s failed with HTTP %s; trying next model if available...",
+                model_name,
+                status,
+            )
+
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as error:
+            last_error = error
+            logger.warning(
+                "Gemini model %s failed with %s; trying next model if available...",
+                model_name,
+                type(error).__name__,
+            )
+
+    if last_error is not None:
+        raise last_error
+    raise RuntimeError("All Gemini models failed")
 
 
 def generate_ai_response(prompt: str) -> str:
@@ -178,9 +244,9 @@ def generate_ai_response(prompt: str) -> str:
         except requests.exceptions.HTTPError as error:
             status = error.response.status_code if error.response is not None else 0
             logger.warning("%s HTTP error: %s", provider, status)
-            if status in (400, 401, 403, 404):
+            if status in (400, 401, 403):
                 raise RuntimeError(
-                    f"{provider} request failed with HTTP {status}. Check GEMINI_MODEL / API key."
+                    f"{provider} request failed with HTTP {status}. Check API key/config."
                 ) from error
             errors.append(provider)
 
