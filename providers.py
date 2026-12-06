@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 from collections import OrderedDict
 
 import requests
@@ -35,6 +36,34 @@ def cache_set(key: tuple, value: str) -> None:
         cache.popitem(last=False)
 
 
+def _post_with_retry(
+    url: str,
+    headers: dict[str, str],
+    payload: dict,
+    timeout: float,
+    provider: str,
+    max_retries: int = 1,
+) -> requests.Response:
+    last_error: Exception | None = None
+    for attempt in range(max_retries + 1):
+        try:
+            return requests.post(url, headers=headers, json=payload, timeout=timeout)
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as error:
+            last_error = error
+            if attempt < max_retries:
+                logger.warning(
+                    "%s %s on attempt %d/%d; retrying...",
+                    provider,
+                    type(error).__name__,
+                    attempt + 1,
+                    max_retries + 1,
+                )
+                time.sleep(1.5)
+            else:
+                raise
+    raise RuntimeError(f"{provider} request failed") from last_error
+
+
 def translate_with_openai(prompt: str) -> str:
     if not OPENAI_API_KEY:
         raise RuntimeError("OpenAI API key missing")
@@ -59,7 +88,15 @@ def translate_with_openai(prompt: str) -> str:
         ],
     }
 
-    response = requests.post(url, headers=headers, json=payload, timeout=API_TIMEOUT)
+    effective_timeout = max(float(API_TIMEOUT), 60.0)
+    response = _post_with_retry(
+        url,
+        headers=headers,
+        payload=payload,
+        timeout=effective_timeout,
+        provider="openai",
+        max_retries=1,
+    )
     response.raise_for_status()
 
     data = response.json()
@@ -91,7 +128,15 @@ def translate_with_gemini(prompt: str) -> str:
         "generationConfig": {"temperature": 0.1},
     }
 
-    response = requests.post(url, headers=headers, json=payload, timeout=API_TIMEOUT)
+    effective_timeout = max(float(API_TIMEOUT), 60.0)
+    response = _post_with_retry(
+        url,
+        headers=headers,
+        payload=payload,
+        timeout=effective_timeout,
+        provider="gemini",
+        max_retries=1,
+    )
     response.raise_for_status()
 
     data = response.json()
