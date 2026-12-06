@@ -147,7 +147,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     status = await update.message.reply_text("⏳ AI is processing your request...")
 
     try:
-        result = await process_text(text, mode, language)
+        result = await process_text(text, mode, language, user_id=user_id)
         if not result:
             result = "ምላሽ አልተገኘም።"
 

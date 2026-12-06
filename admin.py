@@ -11,6 +11,7 @@ _STATS = {
     "errors": 0,
     "modes": Counter(),
     "models": Counter(),
+    "unique_users": set(),
 }
 
 
@@ -33,9 +34,11 @@ def is_admin(user_id: int | None) -> bool:
     return user_id in admin_ids
 
 
-def record_request(mode: str) -> None:
+def record_request(mode: str, user_id: int | None = None) -> None:
     _STATS["total_requests"] += 1
     _STATS["modes"][mode or "unknown"] += 1
+    if user_id is not None:
+        _STATS["unique_users"].add(user_id)
 
 
 def record_cache_hit() -> None:
@@ -75,6 +78,7 @@ def format_status_report(
     uptime = _format_uptime(time.monotonic() - _START_TIME)
     modes_dict: Counter = _STATS["modes"]
     models_dict: Counter = _STATS["models"]
+    unique_users_count = len(_STATS["unique_users"])
 
     modes_text = (
         ", ".join(f"{k}: {v}" for k, v in modes_dict.most_common())
@@ -95,6 +99,7 @@ def format_status_report(
         f"• *Fallback Model:* `{fallback_model or 'N/A'}`\n"
         f"• *Cache Entries:* `{cache_size}`\n\n"
         "📈 *Activity Counts*\n"
+        f"• *Unique Users:* `{unique_users_count}`\n"
         f"• *Total Requests:* `{_STATS['total_requests']}`\n"
         f"• *Cache Hits:* `{_STATS['cache_hits']}`\n"
         f"• *API Calls:* `{_STATS['api_calls']}`\n"

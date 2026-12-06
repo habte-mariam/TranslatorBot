@@ -297,8 +297,8 @@ def generate_ai_response(prompt: str) -> str:
     raise RuntimeError("All configured AI providers failed: " + ", ".join(errors))
 
 
-async def process_text(text: str, mode: str, language: str) -> str:
-    record_request(mode)
+async def process_text(text: str, mode: str, language: str, user_id: int | None = None) -> str:
+    record_request(mode, user_id=user_id)
     target = resolve_target_lang(text, language) if mode == "translate" else language
     key = (mode, target, text.strip())
 
