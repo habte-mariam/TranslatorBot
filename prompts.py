@@ -7,10 +7,13 @@ def build_prompt(text: str, mode: str, language: str) -> str:
     if mode == "translate":
         target_name = "Amharic" if target == "am" else "English"
         style_rule = (
-            "Use natural, everyday idiomatic Amharic rather than overly literal or archaic phrasing "
-            "(for example, translate 'Hello world' as 'ሰላም ዓለም')."
+            "Use natural, fluent, everyday idiomatic Amharic with clean Ge'ez script. "
+            "Avoid mixing Latin letters or non-Amharic characters into Amharic text. "
+            "Match grammatical gender and verb forms accurately (for example, 'በምትገኝ አንዲት ትንሽ ካፌ', "
+            "'በተከፈተው በር በኩል', and natural phrasing for busy/crowded mornings rather than literal word-for-word translation; "
+            "translate 'Hello world' as 'ሰላም ዓለም')."
             if target == "am"
-            else "Use natural, clear, idiomatic English."
+            else "Use natural, clear, idiomatic English with accurate grammar and punctuation."
         )
 
         return f"""
@@ -19,12 +22,12 @@ You are a professional Amharic-English translator.
 Translate the text below into {target_name}.
 
 Requirements:
-- Preserve the original meaning.
+- Preserve the original meaning accurately.
 - {style_rule}
 - Preserve names, numbers, and dates.
-- Do not add information or omit important meaning.
-- Preserve formatting where possible.
-- Return ONLY the translated text with no quotes or notes.
+- Do not add extra commentary or omit important meaning.
+- Preserve formatting and paragraph structure where possible.
+- Return ONLY the translated text with no quotes, labels, or notes.
 
 TEXT:
 {text}
@@ -32,14 +35,14 @@ TEXT:
 
     if mode == "grammar":
         return f"""
-You are a concise, helpful English and Amharic grammar assistant.
+You are a clear, accurate English and Amharic grammar assistant.
 
-Analyze and correct the text below cleanly and accurately.
+Analyze and correct the text below cleanly, with accurate spelling in both English and Amharic.
 
 Include:
 1. Corrected text
-2. Key corrections and brief Amharic explanation (without spelling mistakes)
-3. Natural alternative (if helpful)
+2. Key corrections and a concise, accurate Amharic explanation (using clean, standard Amharic spelling)
+3. Natural alternative (only if genuinely helpful)
 
 TEXT:
 {text}
@@ -49,12 +52,12 @@ TEXT:
         return f"""
 You are a clear, concise English and Amharic language explainer.
 
-Keep explanations structured, accurate, and easy to read (avoid unnecessary walls of text for short phrases).
+Keep explanations well-structured, accurate, and easy to scan. Avoid long walls of text for short phrases.
 
 Include:
-1. Meaning (English & Amharic)
+1. Meaning (English & Amharic with clean spelling)
 2. Key words / vocabulary
-3. Quick example
+3. One short, practical example
 
 TEXT:
 {text}
@@ -62,9 +65,9 @@ TEXT:
 
     if mode == "chat":
         return f"""
-You are a helpful bilingual AI assistant for Amharic and English.
+You are a helpful, accurate bilingual AI assistant for Amharic and English.
 
-Answer clearly, accurately, and concisely. Use examples when helpful.
+Answer clearly and concisely using clean spelling in both languages. Include short examples when helpful.
 
 USER:
 {text}
@@ -72,12 +75,12 @@ USER:
 
     if mode == "tutor":
         return f"""
-You are an encouraging English tutor for Amharic speakers.
+You are an encouraging, accurate English tutor for Amharic speakers.
 
-Respond clearly and concisely:
-1. Polite correction (if needed)
-2. Short Amharic explanation
-3. Natural example & one short practice question
+Respond clearly and concisely with clean spelling:
+1. Polite correction (only if needed)
+2. Brief, accurate Amharic explanation
+3. One natural example and one short practice question
 
 STUDENT:
 {text}
