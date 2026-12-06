@@ -6,12 +6,6 @@ from collections import OrderedDict
 
 import requests
 
-from admin import (
-    record_api_call,
-    record_cache_hit,
-    record_error,
-    record_request,
-)
 from config import (
     API_TIMEOUT,
     GEMINI_API_KEY,
@@ -29,7 +23,12 @@ logger = logging.getLogger("LanguageAssistant.Providers")
 cache: OrderedDict[tuple, str] = OrderedDict()
 
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
+AUTH_STATUS_CODES = {400, 401, 403}
 DEFAULT_GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite"
+
+
+class ProviderAuthError(RuntimeError):
+    """Configuration or credential problem that retrying or failing over will not fix."""
 
 
 def cache_get(key: tuple) -> str | None:
@@ -57,31 +56,6 @@ def _get_gemini_models() -> list[str]:
     return models
 
 
-def get_status_snapshot() -> dict:
-    models = _get_gemini_models()
-    primary_model = models[0] if models else ""
-    fallback_model = models[1] if len(models) > 1 else ""
-    active_provider = (TRANSLATION_PROVIDER or "").strip().lower() or (
-        "openai" if OPENAI_API_KEY else "gemini"
-    )
-    return {
-        "provider": active_provider,
-        "primary_model": primary_model,
-        "fallback_model": fallback_model,
-        "cache_size": len(cache),
-    }
-
-
-def _get_request_timeout() -> float:
-    try:
-        configured = float(API_TIMEOUT)
-        if configured > 0:
-            return min(configured, 30.0)
-    except (TypeError, ValueError):
-        pass
-    return 25.0
-
-
 def _post_with_retry(
     url: str,
     headers: dict[str, str],
@@ -95,7 +69,7 @@ def _post_with_retry(
         try:
             response = requests.post(url, headers=headers, json=payload, timeout=timeout)
             if response.status_code in RETRYABLE_STATUS_CODES and attempt < max_retries:
-                wait_seconds = 0.8 * (attempt + 1)
+                wait_seconds = 2.0 * (attempt + 1)
                 logger.warning(
                     "%s HTTP %s on attempt %d/%d; retrying in %.1fs...",
                     label,
@@ -110,7 +84,7 @@ def _post_with_retry(
         except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as error:
             last_error = error
             if attempt < max_retries:
-                wait_seconds = 0.8 * (attempt + 1)
+                wait_seconds = 1.5 * (attempt + 1)
                 logger.warning(
                     "%s %s on attempt %d/%d; retrying in %.1fs...",
                     label,
@@ -125,9 +99,25 @@ def _post_with_retry(
     raise RuntimeError(f"{label} request failed") from last_error
 
 
+def _describe_gemini_block(data: dict) -> str:
+    """Explain why Gemini returned no usable candidate, if it says why."""
+    feedback = data.get("promptFeedback") or {}
+    block_reason = feedback.get("blockReason")
+    if block_reason:
+        return f"blocked by safety filter ({block_reason})"
+
+    candidates = data.get("candidates") or []
+    if candidates:
+        finish_reason = candidates[0].get("finishReason")
+        if finish_reason:
+            return f"finish reason {finish_reason}"
+
+    return "no candidates in response"
+
+
 def translate_with_openai(prompt: str) -> str:
     if not OPENAI_API_KEY:
-        raise RuntimeError("OpenAI API key missing")
+        raise ProviderAuthError("OpenAI API key missing")
 
     url = "https://api.openai.com/v1/chat/completions"
     headers = {
@@ -149,14 +139,20 @@ def translate_with_openai(prompt: str) -> str:
         ],
     }
 
+    effective_timeout = max(float(API_TIMEOUT), 60.0)
     response = _post_with_retry(
         url,
         headers=headers,
         payload=payload,
-        timeout=_get_request_timeout(),
+        timeout=effective_timeout,
         label=f"openai:{OPENAI_MODEL}",
         max_retries=1,
     )
+
+    if response.status_code in AUTH_STATUS_CODES:
+        raise ProviderAuthError(
+            f"OpenAI request failed with HTTP {response.status_code}. Check OPENAI_API_KEY / model."
+        )
     response.raise_for_status()
 
     data = response.json()
@@ -168,15 +164,12 @@ def translate_with_openai(prompt: str) -> str:
     if not result:
         raise RuntimeError("Empty OpenAI response")
 
-    model_label = f"openai:{OPENAI_MODEL}"
-    record_api_call(model_label)
-    logger.info("Response served by %s", model_label)
     return result
 
 
 def translate_with_gemini(prompt: str) -> str:
     if not GEMINI_API_KEY:
-        raise RuntimeError("Gemini API key missing")
+        raise ProviderAuthError("Gemini API key missing")
 
     models = _get_gemini_models()
     if not models:
@@ -190,7 +183,7 @@ def translate_with_gemini(prompt: str) -> str:
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": 0.1},
     }
-    timeout = _get_request_timeout()
+    effective_timeout = max(float(API_TIMEOUT), 60.0)
 
     last_error: Exception | None = None
 
@@ -207,38 +200,43 @@ def translate_with_gemini(prompt: str) -> str:
                 url,
                 headers=headers,
                 payload=payload,
-                timeout=timeout,
+                timeout=effective_timeout,
                 label=f"gemini:{model_name}",
                 max_retries=1,
             )
+
+            if response.status_code in AUTH_STATUS_CODES:
+                raise ProviderAuthError(
+                    f"Gemini request failed with HTTP {response.status_code}. "
+                    "Check GEMINI_API_KEY / request."
+                )
             response.raise_for_status()
 
             data = response.json()
-            candidates = data.get("candidates", [])
+            candidates = data.get("candidates") or []
             if not candidates:
-                raise RuntimeError(f"Gemini ({model_name}) returned no result")
+                raise RuntimeError(
+                    f"Gemini ({model_name}) returned no result: {_describe_gemini_block(data)}"
+                )
 
             parts = (candidates[0].get("content") or {}).get("parts") or []
             result = "".join(part.get("text", "") for part in parts).strip()
             if not result:
-                raise RuntimeError(f"Empty Gemini ({model_name}) response")
+                raise RuntimeError(
+                    f"Empty Gemini ({model_name}) response: {_describe_gemini_block(data)}"
+                )
 
-            model_label = f"gemini:{model_name}"
-            record_api_call(model_label)
-            logger.info("Response served by %s", model_label)
             return result
 
+        except ProviderAuthError:
+            raise
+
         except requests.exceptions.HTTPError as error:
-            status = error.response.status_code if error.response is not None else 0
             last_error = error
-            if status in (400, 401, 403):
-                raise RuntimeError(
-                    f"gemini request failed with HTTP {status}. Check GEMINI_API_KEY / request."
-                ) from error
             logger.warning(
                 "Gemini model %s failed with HTTP %s; trying next model if available...",
                 model_name,
-                status,
+                error.response.status_code if error.response is not None else "unknown",
             )
 
         except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as error:
@@ -248,6 +246,10 @@ def translate_with_gemini(prompt: str) -> str:
                 model_name,
                 type(error).__name__,
             )
+
+        except RuntimeError as error:
+            last_error = error
+            logger.warning("Gemini model %s: %s; trying next model if available...", model_name, error)
 
     if last_error is not None:
         raise last_error
@@ -267,6 +269,9 @@ def generate_ai_response(prompt: str) -> str:
         if GEMINI_API_KEY:
             providers.append("gemini")
 
+    if not providers:
+        raise ProviderAuthError("No AI provider API key configured")
+
     errors: list[str] = []
 
     for provider in providers:
@@ -277,45 +282,40 @@ def generate_ai_response(prompt: str) -> str:
             if provider == "gemini":
                 return translate_with_gemini(prompt)
 
+        except ProviderAuthError:
+            raise
+
         except requests.exceptions.HTTPError as error:
             status = error.response.status_code if error.response is not None else 0
             logger.warning("%s HTTP error: %s", provider, status)
-            if status in (400, 401, 403):
-                raise RuntimeError(
-                    f"{provider} request failed with HTTP {status}. Check API key/config."
-                ) from error
-            errors.append(provider)
+            errors.append(f"{provider} (HTTP {status})")
 
         except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as error:
             logger.warning("%s network error: %s", provider, type(error).__name__)
-            errors.append(provider)
+            errors.append(f"{provider} (network)")
 
-        except Exception:
+        except Exception as error:
             logger.exception("%s provider failed", provider)
-            errors.append(provider)
+            errors.append(f"{provider} ({type(error).__name__})")
 
     raise RuntimeError("All configured AI providers failed: " + ", ".join(errors))
 
 
-async def process_text(text: str, mode: str, language: str, user_id: int | None = None) -> str:
-    record_request(mode, user_id=user_id)
-    target = resolve_target_lang(text, language) if mode == "translate" else language
-    key = (mode, target, text.strip())
+async def process_text(text: str, mode: str, language: str) -> str:
+    clean = text.strip()
 
+    key: tuple | None = None
     if mode == "translate":
+        target = resolve_target_lang(clean, language)
+        key = (mode, target, clean)
         cached = cache_get(key)
         if cached is not None:
-            record_cache_hit()
             return cached
 
-    try:
-        prompt = build_prompt(text, mode, language)
-        result = await asyncio.to_thread(generate_ai_response, prompt)
-    except Exception:
-        record_error()
-        raise
+    prompt = build_prompt(clean, mode, language)
+    result = await asyncio.to_thread(generate_ai_response, prompt)
 
-    if mode == "translate":
+    if key is not None:
         cache_set(key, result)
 
     return result

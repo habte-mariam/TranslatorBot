@@ -1,46 +1,111 @@
 import asyncio
 import logging
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
-from telegram.error import NetworkError, TimedOut
+from telegram.error import BadRequest, NetworkError, TelegramError
 from telegram.ext import ContextTypes
 
 from config import LANGUAGES, MAX_INPUT_CHARS, MODES
 from database import clear_history, get_history, get_user_settings, save_history, set_user_settings
-from admin import format_status_report, is_admin
-from providers import get_status_snapshot, process_text
+from providers import process_text
 
 logger = logging.getLogger("LanguageAssistant.Handlers")
 
+USER_TIMEZONE = ZoneInfo("Africa/Addis_Ababa")
+TELEGRAM_MESSAGE_LIMIT = 4000  # Telegram's hard limit is 4096; keep headroom.
+HISTORY_INPUT_PREVIEW = 250
+HISTORY_OUTPUT_PREVIEW = 350
+
+FAILURE_TEXT = "ይቅርታ፣ አሁን ጥያቄዎን ማስኬድ አልቻልኩም። እባክዎ ትንሽ ቆይተው እንደገና ይሞክሩ።"
+NO_RESULT_TEXT = "ምላሽ አልተገኘም።"
+TOO_LONG_TEXT = "ጽሑፉ በጣም ረጅም ነው። እስከ {limit} characters ድረስ ብቻ ይላኩ።"
+
+
+def _keyboard(options: dict[str, str], current: str, prefix: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton(
+                    ("✅ " if key == current else "") + label,
+                    callback_data=f"{prefix}:{key}",
+                )
+            ]
+            for key, label in options.items()
+        ]
+    )
+
 
 def mode_keyboard(current_mode: str) -> InlineKeyboardMarkup:
-    buttons = []
-    for key, label in MODES.items():
-        prefix = "✅ " if key == current_mode else ""
-        buttons.append([InlineKeyboardButton(prefix + label, callback_data=f"mode:{key}")])
-    return InlineKeyboardMarkup(buttons)
+    return _keyboard(MODES, current_mode, "mode")
 
 
 def language_keyboard(current_language: str) -> InlineKeyboardMarkup:
-    buttons = []
-    for key, label in LANGUAGES.items():
-        prefix = "✅ " if key == current_language else ""
-        buttons.append([InlineKeyboardButton(prefix + label, callback_data=f"lang:{key}")])
-    return InlineKeyboardMarkup(buttons)
+    return _keyboard(LANGUAGES, current_language, "lang")
+
+
+def _truncate(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit].rstrip() + "…"
+
+
+def _format_timestamp(raw: str) -> str:
+    """Convert a UTC timestamp from SQLite to the user's local time for display."""
+    try:
+        parsed = datetime.strptime(raw, "%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError):
+        return str(raw)
+    return parsed.replace(tzinfo=ZoneInfo("UTC")).astimezone(USER_TIMEZONE).strftime("%Y-%m-%d %H:%M")
+
+
+def split_message(text: str, limit: int = TELEGRAM_MESSAGE_LIMIT) -> list[str]:
+    """Split text into chunks no longer than limit, preferring newline boundaries."""
+    chunks: list[str] = []
+    remaining = text
+    while len(remaining) > limit:
+        cut = remaining.rfind("\n", 0, limit)
+        if cut <= 0:
+            cut = limit
+        chunks.append(remaining[:cut].rstrip())
+        remaining = remaining[cut:].lstrip("\n")
+    if remaining:
+        chunks.append(remaining)
+    return chunks
 
 
 async def send_long_message(message, text: str) -> None:
-    limit = 4000
-    for index in range(0, len(text), limit):
-        await message.reply_text(text[index : index + limit])
+    for chunk in split_message(text):
+        await message.reply_text(chunk)
+
+
+async def _safe_edit(message, text: str) -> None:
+    try:
+        await message.edit_text(text)
+    except TelegramError:
+        logger.exception("Could not edit status message")
+
+
+async def _safe_delete(message) -> None:
+    try:
+        await message.delete()
+    except TelegramError:
+        logger.warning("Could not delete status message", exc_info=True)
+
+
+async def _edit_callback_message(query, text: str, markup: InlineKeyboardMarkup) -> None:
+    try:
+        await query.edit_message_text(text, reply_markup=markup)
+    except BadRequest as error:
+        # Tapping the already-selected option produces identical content; that is harmless.
+        if "not modified" not in str(error).lower():
+            raise
 
 
 async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message or not update.effective_user:
         return
 
-    user_id = update.effective_user.id
-    language, mode = await asyncio.to_thread(get_user_settings, user_id)
+    language, mode = await asyncio.to_thread(get_user_settings, update.effective_user.id)
 
     welcome = f"""
 ሰላም! Welcome to AI Language Assistant.
@@ -105,25 +170,22 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
     await query.answer()
     user_id = update.effective_user.id
+    action, _, selected = query.data.partition(":")
 
-    if query.data.startswith("mode:"):
-        selected = query.data.split(":", 1)[1]
-        if selected not in MODES:
-            return
+    if action == "mode" and selected in MODES:
         await asyncio.to_thread(set_user_settings, user_id, None, selected)
-        await query.edit_message_text(
+        await _edit_callback_message(
+            query,
             f"የተመረጠው Mode: {MODES[selected]}",
-            reply_markup=mode_keyboard(selected),
+            mode_keyboard(selected),
         )
 
-    elif query.data.startswith("lang:"):
-        selected = query.data.split(":", 1)[1]
-        if selected not in LANGUAGES:
-            return
+    elif action == "lang" and selected in LANGUAGES:
         await asyncio.to_thread(set_user_settings, user_id, selected, None)
-        await query.edit_message_text(
+        await _edit_callback_message(
+            query,
             f"የተመረጠው Language: {LANGUAGES[selected]}",
-            reply_markup=language_keyboard(selected),
+            language_keyboard(selected),
         )
 
 
@@ -136,9 +198,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return
 
     if len(text) > MAX_INPUT_CHARS:
-        await update.message.reply_text(
-            f"ጽሑፉ በጣም ረጅም ነው። እስከ {MAX_INPUT_CHARS} characters ድረስ ብቻ ይላኩ።"
-        )
+        await update.message.reply_text(TOO_LONG_TEXT.format(limit=MAX_INPUT_CHARS))
         return
 
     user_id = update.effective_user.id
@@ -147,44 +207,43 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     status = await update.message.reply_text("⏳ AI is processing your request...")
 
     try:
-        result = await process_text(text, mode, language, user_id=user_id)
-        if not result:
-            result = "ምላሽ አልተገኘም።"
-
-        await asyncio.to_thread(save_history, user_id, text, result, mode)
-        await status.delete()
-        await send_long_message(update.message, result)
-
+        result = await process_text(text, mode, language)
     except Exception:
-        logger.exception("Message processing failed")
-        try:
-            await status.edit_text(
-                "ይቅርታ፣ አሁን ጥያቄዎን ማስኬድ አልቻልኩም። እባክዎ ትንሽ ቆይተው እንደገና ይሞክሩ።"
-            )
-        except Exception:
-            pass
+        logger.exception("Message processing failed for user %s", user_id)
+        await _safe_edit(status, FAILURE_TEXT)
+        return
+
+    result = result or NO_RESULT_TEXT
+
+    try:
+        await asyncio.to_thread(save_history, user_id, text, result, mode)
+    except Exception:
+        # The user still gets their translation; a history failure should not hide it.
+        logger.exception("Failed to save history for user %s", user_id)
+
+    await send_long_message(update.message, result)
+    await _safe_delete(status)
 
 
 async def history_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message or not update.effective_user:
         return
 
-    rows = await asyncio.to_thread(get_history, update.effective_user.id)
-    if not rows:
+    entries = await asyncio.to_thread(get_history, update.effective_user.id)
+    if not entries:
         await update.message.reply_text("እስካሁን የተቀመጠ History የለም።")
         return
 
-    output = ["📚 YOUR RECENT HISTORY\n"]
-    for index, row in enumerate(rows, 1):
-        original, result, mode, created = row
-        output.append(
-            f"{index}. {MODES.get(mode, mode)}\n"
-            f"Input: {original[:250]}\n"
-            f"Output: {result[:350]}\n"
-            f"Date: {created}\n"
+    sections = ["📚 YOUR RECENT HISTORY\n"]
+    for index, entry in enumerate(entries, 1):
+        sections.append(
+            f"{index}. {MODES.get(entry.mode, entry.mode)}\n"
+            f"Input: {_truncate(entry.original_text, HISTORY_INPUT_PREVIEW)}\n"
+            f"Output: {_truncate(entry.result_text, HISTORY_OUTPUT_PREVIEW)}\n"
+            f"Date: {_format_timestamp(entry.created_at)}\n"
         )
 
-    await send_long_message(update.message, "\n".join(output))
+    await send_long_message(update.message, "\n".join(sections))
 
 
 async def clearhistory_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -197,26 +256,7 @@ async def clearhistory_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     error = context.error
-    if isinstance(error, (TimedOut, NetworkError)):
+    if isinstance(error, NetworkError):
         logger.warning("Telegram network issue: %s", error)
         return
     logger.error("Unexpected Telegram error", exc_info=error)
-
-
-async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    user = update.effective_user
-    user_id = user.id if user else None
-    if not is_admin(user_id):
-        if update.message:
-            await update.message.reply_text("ይህ ትዕዛዝ ለአስተዳዳሪዎች ብቻ ነው።")
-        return
-
-    snap = get_status_snapshot()
-    report = format_status_report(
-        provider=snap["provider"],
-        primary_model=snap["primary_model"],
-        fallback_model=snap["fallback_model"],
-        cache_size=snap["cache_size"],
-    )
-    if update.message:
-        await update.message.reply_text(report, parse_mode="Markdown")

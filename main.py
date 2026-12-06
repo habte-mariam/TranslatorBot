@@ -1,4 +1,3 @@
-import asyncio
 import logging
 
 from telegram.ext import (
@@ -9,7 +8,9 @@ from telegram.ext import (
     filters,
 )
 
-from bot_handlers import (
+from config import BOT_TOKEN, LOG_LEVEL, validate_config
+from database import init_db
+from handlers import (
     callback_handler,
     clearhistory_cmd,
     error_handler,
@@ -18,28 +19,21 @@ from bot_handlers import (
     history_cmd,
     lang_cmd,
     mode_cmd,
-    status_command,
     start_cmd,
 )
-from config import BOT_TOKEN, LOG_LEVEL, validate_config
-from database import init_db
 from health import start_health_server
-
-logging.basicConfig(
-    level=LOG_LEVEL,
-    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
-)
-logger = logging.getLogger("LanguageAssistant")
 
 
 def main() -> None:
+    logging.basicConfig(
+        level=LOG_LEVEL,
+        format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+    )
+    logger = logging.getLogger("LanguageAssistant")
+
     validate_config()
-
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-
     init_db()
-    start_health_server()
+    health_server = start_health_server()
 
     application = (
         ApplicationBuilder()
@@ -55,7 +49,6 @@ def main() -> None:
 
     application.add_handler(CommandHandler("start", start_cmd))
     application.add_handler(CommandHandler("help", help_cmd))
-    application.add_handler(CommandHandler("status", status_command))
     application.add_handler(CommandHandler("mode", mode_cmd))
     application.add_handler(CommandHandler("lang", lang_cmd))
     application.add_handler(CommandHandler("history", history_cmd))
@@ -68,8 +61,13 @@ def main() -> None:
     )
     application.add_error_handler(error_handler)
 
-    logger.info("AI Language Assistant 2.1 starting...")
-    application.run_polling(bootstrap_retries=-1, drop_pending_updates=False)
+    logger.info("AI Language Assistant starting...")
+    try:
+        application.run_polling(bootstrap_retries=-1, drop_pending_updates=False)
+    finally:
+        if health_server is not None:
+            health_server.shutdown()
+            health_server.server_close()
 
 
 if __name__ == "__main__":
