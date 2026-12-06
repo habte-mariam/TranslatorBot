@@ -44,11 +44,11 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     welcome = f"""
 ሰላም! Welcome to AI Language Assistant.
 
-እኔ የAI ቋንቋ ረዳትህ ነኝ።
+እኔ የAI ቋንቋ ረዳትዎ ነኝ።
 አሁን ያለው Mode: {MODES[mode]}
 አሁን ያለው Language: {LANGUAGES[language]}
 
-ከታች ያሉትን አገልግሎቶች መጠቀም ትችላለህ፦
+ከታች ያሉትን አገልግሎቶች መጠቀም ይችላሉ፦
 🌍 Translation
 ✍️ Grammar Correction
 📖 Explain Text
@@ -136,7 +136,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     if len(text) > MAX_INPUT_CHARS:
         await update.message.reply_text(
-            f"ጽሑፉ በጣም ረጅም ነው። እስከ {MAX_INPUT_CHARS} characters ድረስ ብቻ ላክ።"
+            f"ጽሑፉ በጣም ረጅም ነው። እስከ {MAX_INPUT_CHARS} characters ድረስ ብቻ ይላኩ።"
         )
         return
 
@@ -158,7 +158,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         logger.exception("Message processing failed")
         try:
             await status.edit_text(
-                "ይቅርታ፣ አሁን ጥያቄህን ማስኬድ አልቻልኩም። እባክህ ትንሽ ቆይተህ እንደገና ሞክር።"
+                "ይቅርታ፣ አሁን ጥያቄዎን ማስኬድ አልቻልኩም። እባክዎ ትንሽ ቆይተው እንደገና ይሞክሩ።"
             )
         except Exception:
             pass
