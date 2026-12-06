@@ -152,17 +152,24 @@ def translate_with_gemini_sync(text: str, target_lang: str, mode: str) -> str:
         "x-goog-api-key": GEMINI_API_KEY,
         "Content-Type": "application/json",
     }
+    style_rule = (
+        "Use natural, everyday idiomatic Amharic rather than overly literal or archaic phrasing "
+        "(for example, translate 'Hello world' as 'ሰላም ዓለም'). "
+        if target_lang == "am"
+        else "Use natural, clear, idiomatic English. "
+    )
+
     if mode == "auto":
         prompt = (
-            "Detect the language of the text below and translate it naturally and accurately "
-            f"into {target_name}. If it is already in {target_name}, you may still return a clean, "
-            "natural version in that language. Return ONLY the translated text without explanations.\n\n"
+            "Detect the language of the text below and translate it into "
+            f"{target_name}. {style_rule}"
+            "Return ONLY the translated text with no quotes, notes, or explanations.\n\n"
             f"Text:\n{text}"
         )
     else:
         prompt = (
-            f"Translate the following text into natural, accurate {target_name}. "
-            "Return ONLY the translated text without explanations or extra formatting.\n\n"
+            f"Translate the following text into {target_name}. {style_rule}"
+            "Return ONLY the translated text with no quotes, notes, or explanations.\n\n"
             f"Text:\n{text}"
         )
 
