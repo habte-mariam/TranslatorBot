@@ -1,4 +1,5 @@
 import os
+import re
 import asyncio
 import sqlite3
 import threading
@@ -38,10 +39,11 @@ GEMINI_API_KEY = os.environ["GEMINI_API_KEY"].strip()
 CONFIGURED_MODEL = os.environ.get("GEMINI_MODEL", "").strip().removeprefix("models/")
 PORT = int(os.environ.get("PORT", "10000"))
 
-DEFAULT_LANG = "am"
-LANG_LABELS = {
-    "am": "አማርኛ (Amharic)",
-    "en": "እንግሊዝኛ (English)",
+DEFAULT_MODE = "auto"
+MODE_LABELS = {
+    "auto": "🔄 Auto-Detect (ራሱ ይለይ)",
+    "am": "🇪🇹 ወደ አማርኛ (To Amharic)",
+    "en": "🇬🇧 ወደ እንግሊዝኛ (To English)",
 }
 CANDIDATE_MODELS = [
     m
@@ -56,6 +58,8 @@ CANDIDATE_MODELS = [
 
 DB_PATH = "bot_data.db"
 cache: dict[tuple[str, str], str] = {}
+
+ETHIOPIC_RE = re.compile(r"[\u1200-\u137F]")
 
 
 class HealthHandler(BaseHTTPRequestHandler):
@@ -93,18 +97,18 @@ def init_db() -> None:
         conn.commit()
 
 
-def get_user_lang(user_id: int) -> str:
+def get_user_mode(user_id: int) -> str:
     with sqlite3.connect(DB_PATH) as conn:
         row = conn.execute(
             "SELECT target_lang FROM user_settings WHERE user_id = ?",
             (user_id,),
         ).fetchone()
-    if row and row[0] in LANG_LABELS:
+    if row and row[0] in MODE_LABELS:
         return row[0]
-    return DEFAULT_LANG
+    return DEFAULT_MODE
 
 
-def set_user_lang(user_id: int, lang: str) -> None:
+def set_user_mode(user_id: int, mode: str) -> None:
     with sqlite3.connect(DB_PATH) as conn:
         conn.execute(
             """
@@ -112,35 +116,56 @@ def set_user_lang(user_id: int, lang: str) -> None:
             VALUES (?, ?)
             ON CONFLICT(user_id) DO UPDATE SET target_lang = excluded.target_lang
             """,
-            (user_id, lang),
+            (user_id, mode),
         )
         conn.commit()
 
 
-def get_lang_keyboard(current_lang: str) -> InlineKeyboardMarkup:
-    am_text = "✅ አማርኛ (Amharic)" if current_lang == "am" else "አማርኛ (Amharic)"
-    en_text = "✅ እንግሊዝኛ (English)" if current_lang == "en" else "እንግሊዝኛ (English)"
+def resolve_target_lang(text: str, mode: str) -> str:
+    if mode in ("am", "en"):
+        return mode
+    # Auto-detect: if text contains Ethiopic characters, translate to English; else to Amharic
+    if ETHIOPIC_RE.search(text):
+        return "en"
+    return "am"
+
+
+def get_mode_keyboard(current_mode: str) -> InlineKeyboardMarkup:
+    def label(key: str) -> str:
+        prefix = "✅ " if current_mode == key else ""
+        return f"{prefix}{MODE_LABELS[key]}"
+
     return InlineKeyboardMarkup(
         [
+            [InlineKeyboardButton(label("auto"), callback_data="set_lang:auto")],
             [
-                InlineKeyboardButton(am_text, callback_data="set_lang:am"),
-                InlineKeyboardButton(en_text, callback_data="set_lang:en"),
-            ]
+                InlineKeyboardButton(label("am"), callback_data="set_lang:am"),
+                InlineKeyboardButton(label("en"), callback_data="set_lang:en"),
+            ],
         ]
     )
 
 
-def translate_with_gemini_sync(text: str, target_lang: str) -> str:
+def translate_with_gemini_sync(text: str, target_lang: str, mode: str) -> str:
     target_name = "Amharic" if target_lang == "am" else "English"
     headers = {
         "x-goog-api-key": GEMINI_API_KEY,
         "Content-Type": "application/json",
     }
-    prompt = (
-        f"Translate the following text into natural, accurate {target_name}. "
-        "Return ONLY the translated text without explanations or extra formatting.\n\n"
-        f"Text:\n{text}"
-    )
+    if mode == "auto":
+        prompt = (
+            "Detect the language of the text below and translate it naturally and accurately "
+            f"into {target_name}. If it is already in {target_name}, you may still return a clean, "
+            "natural version in that language. Return ONLY the translated text without explanations.\n\n"
+            f"Text:\n{text}"
+        )
+    else:
+        prompt = (
+            f"Translate the following text into natural, accurate {target_name}. "
+            "Return ONLY the translated text without explanations or extra formatting.\n\n"
+            f"Text:\n{text}"
+        )
+
     payload = {
         "contents": [
             {
@@ -179,12 +204,15 @@ def translate_with_gemini_sync(text: str, target_lang: str) -> str:
     return ""
 
 
-async def translate_text(text: str, target_lang: str) -> str:
-    key = (target_lang, text.strip().lower())
+async def translate_text(text: str, mode: str) -> str:
+    target_lang = resolve_target_lang(text, mode)
+    key = (mode, target_lang, text.strip().lower())
     if key in cache:
         return cache[key]
 
-    result = await asyncio.to_thread(translate_with_gemini_sync, text, target_lang)
+    result = await asyncio.to_thread(
+        translate_with_gemini_sync, text, target_lang, mode
+    )
     if result:
         cache[key] = result
     return result
@@ -193,20 +221,21 @@ async def translate_text(text: str, target_lang: str) -> str:
 async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message or not update.effective_user:
         return
-    lang = get_user_lang(update.effective_user.id)
+    mode = get_user_mode(update.effective_user.id)
     await update.message.reply_text(
-        f"ሰላም! ጽሑፍ ላክልኝ፣ ወደ {LANG_LABELS[lang]} እተረጉምልሃለሁ።\n"
-        "ቋንቋ ለመቀየር /lang ይጠቀሙ።"
+        "ሰላም! ጽሑፍ ላክልኝ — ቋንቋውን በራሱ ለይቶ ወደ እንግሊዝኛ ወይም ወደ አማርኛ እተረጉማለሁ።\n"
+        f"አሁን ያለው ሁነታ፦ {MODE_LABELS[mode]}\n"
+        "ሁነታ ለመቀየር /lang ይጠቀሙ።"
     )
 
 
 async def lang_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message or not update.effective_user:
         return
-    current_lang = get_user_lang(update.effective_user.id)
+    current_mode = get_user_mode(update.effective_user.id)
     await update.message.reply_text(
-        "የትርጉም ቋንቋ ይምረጡ፦",
-        reply_markup=get_lang_keyboard(current_lang),
+        "የትርጉም ሁነታ ይምረጡ፦",
+        reply_markup=get_mode_keyboard(current_mode),
     )
 
 
@@ -218,11 +247,11 @@ async def lang_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     await query.answer()
     if query.data.startswith("set_lang:"):
         chosen = query.data.split(":", 1)[1]
-        if chosen in LANG_LABELS:
-            set_user_lang(update.effective_user.id, chosen)
+        if chosen in MODE_LABELS:
+            set_user_mode(update.effective_user.id, chosen)
             await query.edit_message_text(
-                f"የተመረጠው ቋንቋ፦ {LANG_LABELS[chosen]}",
-                reply_markup=get_lang_keyboard(chosen),
+                f"የተመረጠው ሁነታ፦ {MODE_LABELS[chosen]}",
+                reply_markup=get_mode_keyboard(chosen),
             )
 
 
@@ -234,9 +263,9 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if not text:
         return
 
-    target_lang = get_user_lang(update.effective_user.id)
+    mode = get_user_mode(update.effective_user.id)
     try:
-        translated = await translate_text(text, target_lang)
+        translated = await translate_text(text, mode)
         await update.message.reply_text(translated or "ትርጉም አልተገኘም።")
     except Exception as err:
         print(f"Gemini translation error: {err}")
