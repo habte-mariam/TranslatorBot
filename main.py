@@ -1,4 +1,3 @@
-
 import os
 import re
 import json
@@ -58,21 +57,18 @@ load_dotenv_file()
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
-OPENAI_MODEL = os.getenv(
-    "OPENAI_MODEL", "gpt-4o-mini"
-).strip()
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip()
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-GEMINI_MODEL = os.getenv(
-    "GEMINI_MODEL", "gemini-2.5-flash"
-).strip().removeprefix("models/")
+GEMINI_MODEL = (
+    os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+    .strip()
+    .removeprefix("models/")
+)
 
-TRANSLATION_PROVIDER = os.getenv(
-    "TRANSLATION_PROVIDER", "auto"
-).strip().lower()
+TRANSLATION_PROVIDER = os.getenv("TRANSLATION_PROVIDER", "auto").strip().lower()
 
 PORT = int(os.getenv("PORT", "10000"))
-
 DB_PATH = os.getenv("DB_PATH", "bot_data.db")
 
 MAX_INPUT_CHARS = 4000
@@ -168,10 +164,7 @@ def cache_set(key, value):
 # =====================================================
 
 def get_db():
-    conn = sqlite3.connect(
-        DB_PATH,
-        timeout=20,
-    )
+    conn = sqlite3.connect(DB_PATH, timeout=20)
     conn.execute("PRAGMA busy_timeout = 20000")
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
@@ -179,18 +172,20 @@ def get_db():
 
 def init_db():
     with get_db() as conn:
-
         conn.execute("PRAGMA journal_mode = WAL")
 
-        conn.execute("""
+        conn.execute(
+            """
             CREATE TABLE IF NOT EXISTS user_settings (
                 user_id INTEGER PRIMARY KEY,
                 target_lang TEXT NOT NULL DEFAULT 'auto',
                 mode TEXT NOT NULL DEFAULT 'translate'
             )
-        """)
+            """
+        )
 
-        conn.execute("""
+        conn.execute(
+            """
             CREATE TABLE IF NOT EXISTS translation_history (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER NOT NULL,
@@ -199,12 +194,15 @@ def init_db():
                 mode TEXT NOT NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
-        """)
+            """
+        )
 
-        conn.execute("""
+        conn.execute(
+            """
             CREATE INDEX IF NOT EXISTS idx_history_user
             ON translation_history(user_id, id DESC)
-        """)
+            """
+        )
 
         conn.commit()
 
@@ -248,43 +246,45 @@ def set_user_settings(
         raise ValueError("Invalid user settings")
 
     with get_db() as conn:
-        conn.execute(
-            """
-            INSERT INTO user_settings(user_id, target_lang, mode)
-            VALUES (?, ?, ?)
-            ON CONFLICT(user_id)
-            DO UPDATE SET
-                target_lang = excluded.target_lang,
-                mode = excluded.mode
-            """,
-            (user_id, language, mode),
-        )
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO user_settings(user_id, target_lang, mode)
+                VALUES (?, ?, ?)
+                ON CONFLICT(user_id)
+                DO UPDATE SET
+                    target_lang = excluded.target_lang,
+                    mode = excluded.mode
+                """,
+                (user_id, language, mode),
+            )
 
 
 def save_history(user_id, original, result, mode):
     with get_db() as conn:
-        conn.execute(
-            """
-            INSERT INTO translation_history
-            (user_id, original_text, result_text, mode)
-            VALUES (?, ?, ?, ?)
-            """,
-            (user_id, original, result, mode),
-        )
-
-        conn.execute(
-            """
-            DELETE FROM translation_history
-            WHERE user_id = ?
-            AND id NOT IN (
-                SELECT id FROM translation_history
-                WHERE user_id = ?
-                ORDER BY id DESC
-                LIMIT ?
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO translation_history
+                (user_id, original_text, result_text, mode)
+                VALUES (?, ?, ?, ?)
+                """,
+                (user_id, original, result, mode),
             )
-            """,
-            (user_id, user_id, MAX_HISTORY),
-        )
+
+            conn.execute(
+                """
+                DELETE FROM translation_history
+                WHERE user_id = ?
+                AND id NOT IN (
+                    SELECT id FROM translation_history
+                    WHERE user_id = ?
+                    ORDER BY id DESC
+                    LIMIT ?
+                )
+                """,
+                (user_id, user_id, MAX_HISTORY),
+            )
 
 
 def get_history(user_id):
@@ -305,10 +305,11 @@ def get_history(user_id):
 
 def clear_history(user_id):
     with get_db() as conn:
-        conn.execute(
-            "DELETE FROM translation_history WHERE user_id = ?",
-            (user_id,),
-        )
+        with conn:
+            conn.execute(
+                "DELETE FROM translation_history WHERE user_id = ?",
+                (user_id,),
+            )
 
 
 # =====================================================
@@ -319,9 +320,7 @@ def build_prompt(text, mode, language):
     target = resolve_target_lang(text, language)
 
     if mode == "translate":
-        target_name = (
-            "Amharic" if target == "am" else "English"
-        )
+        target_name = "Amharic" if target == "am" else "English"
 
         return f"""
 You are a professional Amharic-English translator.
@@ -417,7 +416,6 @@ STUDENT:
 # =====================================================
 
 def translate_with_openai(prompt: str) -> str:
-
     if not OPENAI_API_KEY:
         raise RuntimeError("OpenAI API key missing")
 
@@ -456,7 +454,6 @@ def translate_with_openai(prompt: str) -> str:
     response.raise_for_status()
 
     data = response.json()
-
     choices = data.get("choices", [])
 
     if not choices:
@@ -480,7 +477,6 @@ def translate_with_openai(prompt: str) -> str:
 # =====================================================
 
 def translate_with_gemini(prompt: str) -> str:
-
     if not GEMINI_API_KEY:
         raise RuntimeError("Gemini API key missing")
 
@@ -517,7 +513,6 @@ def translate_with_gemini(prompt: str) -> str:
     response.raise_for_status()
 
     data = response.json()
-
     candidates = data.get("candidates", [])
 
     if not candidates:
@@ -545,7 +540,6 @@ def translate_with_gemini(prompt: str) -> str:
 # =====================================================
 
 def generate_ai_response(prompt: str) -> str:
-
     providers = []
 
     if TRANSLATION_PROVIDER == "openai":
@@ -564,7 +558,6 @@ def generate_ai_response(prompt: str) -> str:
     errors = []
 
     for provider in providers:
-
         try:
             logger.info("Using AI provider: %s", provider)
 
@@ -621,7 +614,6 @@ def generate_ai_response(prompt: str) -> str:
 # =====================================================
 
 async def process_text(text, mode, language):
-
     target = (
         resolve_target_lang(text, language)
         if mode == "translate"
@@ -658,11 +650,9 @@ async def process_text(text, mode, language):
 # =====================================================
 
 def mode_keyboard(current_mode):
-
     buttons = []
 
     for key, label in MODES.items():
-
         prefix = "✅ " if key == current_mode else ""
 
         buttons.append([
@@ -676,11 +666,9 @@ def mode_keyboard(current_mode):
 
 
 def language_keyboard(current_language):
-
     buttons = []
 
     for key, label in LANGUAGES.items():
-
         prefix = "✅ " if key == current_language else ""
 
         buttons.append([
@@ -698,13 +686,10 @@ def language_keyboard(current_language):
 # =====================================================
 
 async def send_long_message(message, text):
-
     limit = 4000
 
     for index in range(0, len(text), limit):
-
         chunk = text[index:index + limit]
-
         await message.reply_text(chunk)
 
 
@@ -713,7 +698,6 @@ async def send_long_message(message, text):
 # =====================================================
 
 async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-
     if not update.message or not update.effective_user:
         return
 
@@ -757,7 +741,6 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # =====================================================
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-
     if not update.message:
         return
 
@@ -796,7 +779,6 @@ To use the bot:
 # =====================================================
 
 async def mode_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-
     if not update.message or not update.effective_user:
         return
 
@@ -816,7 +798,6 @@ async def mode_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # =====================================================
 
 async def lang_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-
     if not update.message or not update.effective_user:
         return
 
@@ -836,7 +817,6 @@ async def lang_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # =====================================================
 
 async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-
     query = update.callback_query
 
     if not query or not query.data or not update.effective_user:
@@ -847,7 +827,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
 
     if query.data.startswith("mode:"):
-
         selected = query.data.split(":", 1)[1]
 
         if selected not in MODES:
@@ -866,7 +845,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
     elif query.data.startswith("lang:"):
-
         selected = query.data.split(":", 1)[1]
 
         if selected not in LANGUAGES:
@@ -890,7 +868,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # =====================================================
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
-
     if (
         not update.message
         or not update.message.text
@@ -922,7 +899,6 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
     try:
-
         result = await process_text(
             text,
             mode,
@@ -964,7 +940,6 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # =====================================================
 
 async def history_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-
     if not update.message or not update.effective_user:
         return
 
@@ -982,7 +957,6 @@ async def history_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     output = ["📚 YOUR RECENT HISTORY\n"]
 
     for index, row in enumerate(rows, 1):
-
         original, result, mode, created = row
 
         output.append(
@@ -1003,7 +977,6 @@ async def history_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # =====================================================
 
 async def clearhistory_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-
     if not update.message or not update.effective_user:
         return
 
@@ -1022,7 +995,6 @@ async def clearhistory_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # =====================================================
 
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE):
-
     error = context.error
 
     if isinstance(error, (TimedOut, NetworkError)):
@@ -1040,9 +1012,7 @@ async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE):
 # =====================================================
 
 class HealthHandler(BaseHTTPRequestHandler):
-
     def do_GET(self):
-
         if self.path not in ("/", "/health"):
             self.send_error(404)
             return
@@ -1067,7 +1037,6 @@ class HealthHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_HEAD(self):
-
         self.send_response(200)
         self.end_headers()
 
@@ -1076,7 +1045,6 @@ class HealthHandler(BaseHTTPRequestHandler):
 
 
 def start_health_server():
-
     server = ThreadingHTTPServer(
         ("0.0.0.0", PORT),
         HealthHandler,
@@ -1097,9 +1065,12 @@ def start_health_server():
 # =====================================================
 
 def main():
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
 
     init_db()
     start_health_server()
+
 
     application = (
         ApplicationBuilder()
@@ -1113,44 +1084,24 @@ def main():
         .build()
     )
 
-    application.add_handler(
-        CommandHandler("start", start_cmd)
-    )
-
-    application.add_handler(
-        CommandHandler("help", help_cmd)
-    )
-
-    application.add_handler(
-        CommandHandler("mode", mode_cmd)
-    )
-
-    application.add_handler(
-        CommandHandler("lang", lang_cmd)
-    )
-
-    application.add_handler(
-        CommandHandler("history", history_cmd)
-    )
-
-    application.add_handler(
-        CommandHandler("clearhistory", clearhistory_cmd)
-    )
-
+    application.add_handler(CommandHandler("start", start_cmd))
+    application.add_handler(CommandHandler("help", help_cmd))
+    application.add_handler(CommandHandler("mode", mode_cmd))
+    application.add_handler(CommandHandler("lang", lang_cmd))
+    application.add_handler(CommandHandler("history", history_cmd))
+    application.add_handler(CommandHandler("clearhistory", clearhistory_cmd))
     application.add_handler(
         CallbackQueryHandler(
             callback_handler,
             pattern=r"^(mode|lang):",
         )
     )
-
     application.add_handler(
         MessageHandler(
             filters.TEXT & ~filters.COMMAND,
             handle_message,
         )
     )
-
     application.add_error_handler(error_handler)
 
     logger.info("AI Language Assistant 2.0 starting...")
