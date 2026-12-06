@@ -51,6 +51,16 @@ def _get_gemini_models() -> list[str]:
     return models
 
 
+def _get_request_timeout() -> float:
+    try:
+        configured = float(API_TIMEOUT)
+        if configured > 0:
+            return min(configured, 30.0)
+    except (TypeError, ValueError):
+        pass
+    return 25.0
+
+
 def _post_with_retry(
     url: str,
     headers: dict[str, str],
@@ -64,7 +74,7 @@ def _post_with_retry(
         try:
             response = requests.post(url, headers=headers, json=payload, timeout=timeout)
             if response.status_code in RETRYABLE_STATUS_CODES and attempt < max_retries:
-                wait_seconds = 2.0 * (attempt + 1)
+                wait_seconds = 0.8 * (attempt + 1)
                 logger.warning(
                     "%s HTTP %s on attempt %d/%d; retrying in %.1fs...",
                     label,
@@ -79,7 +89,7 @@ def _post_with_retry(
         except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as error:
             last_error = error
             if attempt < max_retries:
-                wait_seconds = 1.5 * (attempt + 1)
+                wait_seconds = 0.8 * (attempt + 1)
                 logger.warning(
                     "%s %s on attempt %d/%d; retrying in %.1fs...",
                     label,
@@ -118,12 +128,11 @@ def translate_with_openai(prompt: str) -> str:
         ],
     }
 
-    effective_timeout = max(float(API_TIMEOUT), 60.0)
     response = _post_with_retry(
         url,
         headers=headers,
         payload=payload,
-        timeout=effective_timeout,
+        timeout=_get_request_timeout(),
         label=f"openai:{OPENAI_MODEL}",
         max_retries=1,
     )
@@ -157,7 +166,7 @@ def translate_with_gemini(prompt: str) -> str:
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": 0.1},
     }
-    effective_timeout = max(float(API_TIMEOUT), 60.0)
+    timeout = _get_request_timeout()
 
     last_error: Exception | None = None
 
@@ -174,7 +183,7 @@ def translate_with_gemini(prompt: str) -> str:
                 url,
                 headers=headers,
                 payload=payload,
-                timeout=effective_timeout,
+                timeout=timeout,
                 label=f"gemini:{model_name}",
                 max_retries=1,
             )
@@ -190,6 +199,7 @@ def translate_with_gemini(prompt: str) -> str:
             if not result:
                 raise RuntimeError(f"Empty Gemini ({model_name}) response")
 
+            logger.info("Response served by gemini:%s", model_name)
             return result
 
         except requests.exceptions.HTTPError as error:
