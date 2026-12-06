@@ -7,7 +7,8 @@ from telegram.ext import ContextTypes
 
 from config import LANGUAGES, MAX_INPUT_CHARS, MODES
 from database import clear_history, get_history, get_user_settings, save_history, set_user_settings
-from providers import process_text
+from admin import format_status_report, is_admin
+from providers import get_status_snapshot, process_text
 
 logger = logging.getLogger("LanguageAssistant.Handlers")
 
@@ -200,3 +201,22 @@ async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> N
         logger.warning("Telegram network issue: %s", error)
         return
     logger.error("Unexpected Telegram error", exc_info=error)
+
+
+async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    user_id = user.id if user else None
+    if not is_admin(user_id):
+        if update.message:
+            await update.message.reply_text("ይህ ትዕዛዝ ለአስተዳዳሪዎች ብቻ ነው።")
+        return
+
+    snap = get_status_snapshot()
+    report = format_status_report(
+        provider=snap["provider"],
+        primary_model=snap["primary_model"],
+        fallback_model=snap["fallback_model"],
+        cache_size=snap["cache_size"],
+    )
+    if update.message:
+        await update.message.reply_text(report, parse_mode="Markdown")

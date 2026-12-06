@@ -6,6 +6,12 @@ from collections import OrderedDict
 
 import requests
 
+from admin import (
+    record_api_call,
+    record_cache_hit,
+    record_error,
+    record_request,
+)
 from config import (
     API_TIMEOUT,
     GEMINI_API_KEY,
@@ -49,6 +55,21 @@ def _get_gemini_models() -> list[str]:
         if model and model not in models:
             models.append(model)
     return models
+
+
+def get_status_snapshot() -> dict:
+    models = _get_gemini_models()
+    primary_model = models[0] if models else ""
+    fallback_model = models[1] if len(models) > 1 else ""
+    active_provider = (TRANSLATION_PROVIDER or "").strip().lower() or (
+        "openai" if OPENAI_API_KEY else "gemini"
+    )
+    return {
+        "provider": active_provider,
+        "primary_model": primary_model,
+        "fallback_model": fallback_model,
+        "cache_size": len(cache),
+    }
 
 
 def _get_request_timeout() -> float:
@@ -147,6 +168,9 @@ def translate_with_openai(prompt: str) -> str:
     if not result:
         raise RuntimeError("Empty OpenAI response")
 
+    model_label = f"openai:{OPENAI_MODEL}"
+    record_api_call(model_label)
+    logger.info("Response served by %s", model_label)
     return result
 
 
@@ -199,7 +223,9 @@ def translate_with_gemini(prompt: str) -> str:
             if not result:
                 raise RuntimeError(f"Empty Gemini ({model_name}) response")
 
-            logger.info("Response served by gemini:%s", model_name)
+            model_label = f"gemini:{model_name}"
+            record_api_call(model_label)
+            logger.info("Response served by %s", model_label)
             return result
 
         except requests.exceptions.HTTPError as error:
@@ -272,16 +298,22 @@ def generate_ai_response(prompt: str) -> str:
 
 
 async def process_text(text: str, mode: str, language: str) -> str:
+    record_request(mode)
     target = resolve_target_lang(text, language) if mode == "translate" else language
     key = (mode, target, text.strip())
 
     if mode == "translate":
         cached = cache_get(key)
         if cached is not None:
+            record_cache_hit()
             return cached
 
-    prompt = build_prompt(text, mode, language)
-    result = await asyncio.to_thread(generate_ai_response, prompt)
+    try:
+        prompt = build_prompt(text, mode, language)
+        result = await asyncio.to_thread(generate_ai_response, prompt)
+    except Exception:
+        record_error()
+        raise
 
     if mode == "translate":
         cache_set(key, result)

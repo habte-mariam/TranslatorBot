@@ -18,6 +18,7 @@ from bot_handlers import (
     history_cmd,
     lang_cmd,
     mode_cmd,
+    status_command,
     start_cmd,
 )
 from config import BOT_TOKEN, LOG_LEVEL, validate_config
@@ -54,6 +55,7 @@ def main() -> None:
 
     application.add_handler(CommandHandler("start", start_cmd))
     application.add_handler(CommandHandler("help", help_cmd))
+    application.add_handler(CommandHandler("status", status_command))
     application.add_handler(CommandHandler("mode", mode_cmd))
     application.add_handler(CommandHandler("lang", lang_cmd))
     application.add_handler(CommandHandler("history", history_cmd))
