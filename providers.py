@@ -22,6 +22,9 @@ from prompts import build_prompt
 logger = logging.getLogger("LanguageAssistant.Providers")
 
 cache: OrderedDict[tuple, str] = OrderedDict()
+_SESSION = requests.Session()
+_MODEL_COOLDOWNS: dict[str, float] = {}
+RATE_LIMIT_COOLDOWN_SECONDS = 60.0
 
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 AUTH_STATUS_CODES = {401, 403}
@@ -49,6 +52,12 @@ def get_cache_size() -> int:
     return len(cache)
 
 
+def _is_on_cooldown(label: str) -> bool:
+    return time.monotonic() < _MODEL_COOLDOWNS.get(label, 0.0)
+
+def _mark_cooldown(label: str, seconds: float = RATE_LIMIT_COOLDOWN_SECONDS) -> None:
+    _MODEL_COOLDOWNS[label] = time.monotonic() + seconds
+    
 def _get_gemini_models() -> list[str]:
     models: list[str] = []
     for model in (GEMINI_MODEL, GEMINI_FALLBACK_MODEL):
@@ -65,13 +74,16 @@ def _post_with_retry(
     timeout: float,
     label: str,
     max_retries: int = 1,
+    retry_on_429: bool = True,
 ) -> requests.Response:
     last_error: Exception | None = None
     for attempt in range(max_retries + 1):
         try:
-            response = requests.post(url, headers=headers, json=payload, timeout=timeout)
+            response = _SESSION.post(url, headers=headers, json=payload, timeout=timeout)
+            if response.status_code == 429 and not retry_on_429:
+                return response
             if response.status_code in RETRYABLE_STATUS_CODES and attempt < max_retries:
-                wait_seconds = 2.0 * (attempt + 1)
+                wait_seconds = 1.0 * (attempt + 1)
                 logger.warning(
                     "%s HTTP %s on attempt %d/%d; retrying in %.1fs...",
                     label,
@@ -86,7 +98,7 @@ def _post_with_retry(
         except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as error:
             last_error = error
             if attempt < max_retries:
-                wait_seconds = 1.5 * (attempt + 1)
+                wait_seconds = 1.0 * (attempt + 1)
                 logger.warning(
                     "%s %s on attempt %d/%d; retrying in %.1fs...",
                     label,
@@ -199,8 +211,10 @@ def translate_with_gemini(prompt: str) -> str:
     timeout = float(API_TIMEOUT)
 
     last_error: Exception | None = None
-
-    for idx, model_name in enumerate(models):
+    active_models = [m for m in models if not _is_on_cooldown(f"gemini:{m}")] or models
+    
+    for idx, model_name in enumerate(active_models):
+        has_fallback = idx < len(active_models) - 1
         url = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
             f"{model_name}:generateContent"
@@ -216,6 +230,7 @@ def translate_with_gemini(prompt: str) -> str:
                 timeout=timeout,
                 label=f"gemini:{model_name}",
                 max_retries=1,
+                retry_on_429=not has_fallback,
             )
 
             if response.status_code in AUTH_STATUS_CODES:
@@ -223,6 +238,8 @@ def translate_with_gemini(prompt: str) -> str:
                     f"Gemini request failed with HTTP {response.status_code}. "
                     "Check GEMINI_API_KEY / request."
                 )
+            if response.status_code == 429:
+               _mark_cooldown(f"gemini:{model_name}") 
             response.raise_for_status()
 
             data = response.json()
