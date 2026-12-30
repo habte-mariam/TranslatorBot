@@ -1,14 +1,15 @@
 import asyncio
 import logging
-import os
 import time
 from collections import OrderedDict
 
 import requests
 
+from admin import record_api_call, record_cache_hit, record_error
 from config import (
     API_TIMEOUT,
     GEMINI_API_KEY,
+    GEMINI_FALLBACK_MODEL,
     GEMINI_MODEL,
     MAX_CACHE_SIZE,
     OPENAI_API_KEY,
@@ -23,8 +24,7 @@ logger = logging.getLogger("LanguageAssistant.Providers")
 cache: OrderedDict[tuple, str] = OrderedDict()
 
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
-AUTH_STATUS_CODES = {400, 401, 403}
-DEFAULT_GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite"
+AUTH_STATUS_CODES = {401, 403}
 
 
 class ProviderAuthError(RuntimeError):
@@ -45,14 +45,16 @@ def cache_set(key: tuple, value: str) -> None:
         cache.popitem(last=False)
 
 
-def _get_gemini_models() -> list[str]:
-    primary = (GEMINI_MODEL or "").strip()
-    fallback = os.getenv("GEMINI_FALLBACK_MODEL", DEFAULT_GEMINI_FALLBACK_MODEL).strip()
+def get_cache_size() -> int:
+    return len(cache)
 
+
+def _get_gemini_models() -> list[str]:
     models: list[str] = []
-    for model in (primary, fallback):
-        if model and model not in models:
-            models.append(model)
+    for model in (GEMINI_MODEL, GEMINI_FALLBACK_MODEL):
+        clean_model = (model or "").strip()
+        if clean_model and clean_model not in models:
+            models.append(clean_model)
     return models
 
 
@@ -139,15 +141,26 @@ def translate_with_openai(prompt: str) -> str:
         ],
     }
 
-    effective_timeout = max(float(API_TIMEOUT), 60.0)
+    timeout = float(API_TIMEOUT)
     response = _post_with_retry(
         url,
         headers=headers,
         payload=payload,
-        timeout=effective_timeout,
+        timeout=timeout,
         label=f"openai:{OPENAI_MODEL}",
         max_retries=1,
     )
+
+    if response.status_code == 400 and "temperature" in response.text.lower():
+        payload.pop("temperature", None)
+        response = _post_with_retry(
+            url,
+            headers=headers,
+            payload=payload,
+            timeout=timeout,
+            label=f"openai:{OPENAI_MODEL}",
+            max_retries=0,
+        )
 
     if response.status_code in AUTH_STATUS_CODES:
         raise ProviderAuthError(
@@ -164,6 +177,7 @@ def translate_with_openai(prompt: str) -> str:
     if not result:
         raise RuntimeError("Empty OpenAI response")
 
+    record_api_call(f"openai:{OPENAI_MODEL}")
     return result
 
 
@@ -181,9 +195,8 @@ def translate_with_gemini(prompt: str) -> str:
     }
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.1},
     }
-    effective_timeout = max(float(API_TIMEOUT), 60.0)
+    timeout = float(API_TIMEOUT)
 
     last_error: Exception | None = None
 
@@ -200,7 +213,7 @@ def translate_with_gemini(prompt: str) -> str:
                 url,
                 headers=headers,
                 payload=payload,
-                timeout=effective_timeout,
+                timeout=timeout,
                 label=f"gemini:{model_name}",
                 max_retries=1,
             )
@@ -226,6 +239,7 @@ def translate_with_gemini(prompt: str) -> str:
                     f"Empty Gemini ({model_name}) response: {_describe_gemini_block(data)}"
                 )
 
+            record_api_call(f"gemini:{model_name}")
             return result
 
         except ProviderAuthError:
@@ -270,6 +284,7 @@ def generate_ai_response(prompt: str) -> str:
             providers.append("gemini")
 
     if not providers:
+        record_error()
         raise ProviderAuthError("No AI provider API key configured")
 
     errors: list[str] = []
@@ -282,8 +297,9 @@ def generate_ai_response(prompt: str) -> str:
             if provider == "gemini":
                 return translate_with_gemini(prompt)
 
-        except ProviderAuthError:
-            raise
+        except ProviderAuthError as error:
+            logger.warning("%s auth error: %s", provider, error)
+            errors.append(f"{provider} (auth)")
 
         except requests.exceptions.HTTPError as error:
             status = error.response.status_code if error.response is not None else 0
@@ -298,6 +314,7 @@ def generate_ai_response(prompt: str) -> str:
             logger.exception("%s provider failed", provider)
             errors.append(f"{provider} ({type(error).__name__})")
 
+    record_error()
     raise RuntimeError("All configured AI providers failed: " + ", ".join(errors))
 
 
@@ -310,6 +327,7 @@ async def process_text(text: str, mode: str, language: str) -> str:
         key = (mode, target, clean)
         cached = cache_get(key)
         if cached is not None:
+            record_cache_hit()
             return cached
 
     prompt = build_prompt(clean, mode, language)
