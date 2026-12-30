@@ -1,19 +1,31 @@
 import asyncio
 import logging
-from datetime import datetime
-from zoneinfo import ZoneInfo
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.error import BadRequest, NetworkError, TelegramError
 from telegram.ext import ContextTypes
 
-from config import LANGUAGES, MAX_INPUT_CHARS, MODES
+from admin import format_status_report, is_admin, record_request
+from config import (
+    GEMINI_FALLBACK_MODEL,
+    GEMINI_MODEL,
+    LANGUAGES,
+    MAX_INPUT_CHARS,
+    MODES,
+    OPENAI_MODEL,
+    TRANSLATION_PROVIDER,
+)
 from database import clear_history, get_history, get_user_settings, save_history, set_user_settings
-from providers import process_text
+from providers import get_cache_size, process_text
 
 logger = logging.getLogger("LanguageAssistant.Handlers")
 
-USER_TIMEZONE = ZoneInfo("Africa/Addis_Ababa")
+try:
+    USER_TIMEZONE = ZoneInfo("Africa/Addis_Ababa")
+except ZoneInfoNotFoundError:
+    USER_TIMEZONE = timezone(timedelta(hours=3))
 TELEGRAM_MESSAGE_LIMIT = 4000  # Telegram's hard limit is 4096; keep headroom.
 HISTORY_INPUT_PREVIEW = 250
 HISTORY_OUTPUT_PREVIEW = 350
@@ -55,7 +67,7 @@ def _format_timestamp(raw: str) -> str:
         parsed = datetime.strptime(raw, "%Y-%m-%d %H:%M:%S")
     except (TypeError, ValueError):
         return str(raw)
-    return parsed.replace(tzinfo=ZoneInfo("UTC")).astimezone(USER_TIMEZONE).strftime("%Y-%m-%d %H:%M")
+    return parsed.replace(tzinfo=timezone.utc).astimezone(USER_TIMEZONE).strftime("%Y-%m-%d %H:%M")
 
 
 def split_message(text: str, limit: int = TELEGRAM_MESSAGE_LIMIT) -> list[str]:
@@ -111,12 +123,12 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 ሰላም! Welcome to AI Language Assistant.
 
 እኔ የAI ቋንቋ ረዳትዎ ነኝ።
-አሁን ያለው Mode: {MODES[mode]}
-አሁን ያለው Language: {LANGUAGES[language]}
+አሁን ያለው Mode: {MODES.get(mode, mode)}
+አሁን ያለው Language: {LANGUAGES.get(language, language)}
 
 ከታች ያሉትን አገልግሎቶች መጠቀም ይችላሉ፦
 🌍 Translation
-✍️ Grammar Correction
+✍ Grammar Correction
 📖 Explain Text
 💬 AI Chat
 🎓 English Tutor
@@ -145,6 +157,30 @@ AI LANGUAGE ASSISTANT HELP
 /help - Show this help message
 """
     await update.message.reply_text(help_text)
+
+
+async def status_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.message or not update.effective_user:
+        return
+
+    if not is_admin(update.effective_user.id):
+        await update.message.reply_text("⛔ This command is restricted to bot admins.")
+        return
+
+    if TRANSLATION_PROVIDER == "openai":
+        primary_model = OPENAI_MODEL
+        fallback_model = ""
+    else:
+        primary_model = GEMINI_MODEL
+        fallback_model = GEMINI_FALLBACK_MODEL
+
+    report = format_status_report(
+        provider=TRANSLATION_PROVIDER,
+        primary_model=primary_model,
+        fallback_model=fallback_model,
+        cache_size=get_cache_size(),
+    )
+    await update.message.reply_text(report, parse_mode="HTML")
 
 
 async def mode_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -203,6 +239,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     user_id = update.effective_user.id
     language, mode = await asyncio.to_thread(get_user_settings, user_id)
+    record_request(mode, user_id)
 
     status = await update.message.reply_text("⏳ AI is processing your request...")
 
