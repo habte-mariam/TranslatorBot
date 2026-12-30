@@ -34,7 +34,7 @@ GEMINI_MODEL = (
     .removeprefix("models/")
 )
 GEMINI_FALLBACK_MODEL = (
-    os.getenv("GEMINI_FALLBACK_MODEL", "")
+    os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite")
     .strip()
     .removeprefix("models/")
 )
