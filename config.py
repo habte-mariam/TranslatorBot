@@ -29,7 +29,12 @@ OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip()
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = (
-    os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+    os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    .strip()
+    .removeprefix("models/")
+)
+GEMINI_FALLBACK_MODEL = (
+    os.getenv("GEMINI_FALLBACK_MODEL", "")
     .strip()
     .removeprefix("models/")
 )
