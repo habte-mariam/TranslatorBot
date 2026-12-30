@@ -21,6 +21,7 @@ from handlers import (
     lang_cmd,
     mode_cmd,
     start_cmd,
+    status_cmd,
 )
 from health import start_health_server
 
@@ -37,8 +38,11 @@ def main() -> None:
     health_server = start_health_server()
 
     # Python 3.14 ላይ event loop በራሱ አይፈጠርም፤ run_polling ከመጥራቱ በፊት መፍጠር ያስፈልጋል።
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
 
     application = (
         ApplicationBuilder()
@@ -54,6 +58,7 @@ def main() -> None:
 
     application.add_handler(CommandHandler("start", start_cmd))
     application.add_handler(CommandHandler("help", help_cmd))
+    application.add_handler(CommandHandler("status", status_cmd))
     application.add_handler(CommandHandler("mode", mode_cmd))
     application.add_handler(CommandHandler("lang", lang_cmd))
     application.add_handler(CommandHandler("history", history_cmd))
@@ -73,7 +78,8 @@ def main() -> None:
         if health_server is not None:
             health_server.shutdown()
             health_server.server_close()
-        loop.close()
+        if not loop.is_closed():
+            loop.close()
 
 
 if __name__ == "__main__":
