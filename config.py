@@ -34,7 +34,7 @@ GEMINI_MODEL = (
     .removeprefix("models/")
 )
 GEMINI_FALLBACK_MODEL = (
-    os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite")
+    os.getenv("GEMINI_FALLBACK_MODEL", "gemini-2.0-flash")
     .strip()
     .removeprefix("models/")
 )
@@ -48,7 +48,7 @@ LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 MAX_INPUT_CHARS = 4000
 MAX_CACHE_SIZE = 1000
 MAX_HISTORY = 10
-API_TIMEOUT = 30
+API_TIMEOUT = 12
 
 ETHIOPIC_RE = re.compile(r"[\u1200-\u137F]")
 
