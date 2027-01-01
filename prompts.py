@@ -23,9 +23,18 @@ _SELF_INTRO = (
 _AM_STYLE = (
     "Write natural Amharic in Ge'ez script with correct gender, number, person and "
     "tense. Transliterate names and places into Ge'ez. URLs, emails, @usernames, "
-    "code and tech acronyms (API, HTML, USB) may stay in Latin script."
+    "code and tech acronyms (API, HTML, USB) may stay in Latin script. "
+    "Never output Cyrillic (Russian), CJK, or broken mixed-script tokens "
+    "(such as a Ge'ez letter glued to Latin letters like 'እgo')."
 )
 _EN_STYLE = "Write natural, clear English with standard spelling of names and places."
+_TRANSLITERATION_RULE = (
+    "The user may write Amharic in Latin letters (transliteration) or with minor "
+    "typos—for example, 'lemn' means 'ለምን' ('why'), 'mn' means 'ምን' ('what'), "
+    "'ere gud'/'ere guf' is an Amharic exclamation ('oh no / seriously'), and "
+    "'selam' means 'ሰላም' ('hello'). Recognize these as Amharic rather than "
+    "obscure English, chemistry, or dictionary words."
+)
 _NO_COMMENTARY = (
     "Return ONLY the translation: no headers, labels, quotes, notes, or openers such "
     "as 'Here is the translation:' or 'Sure!'."
@@ -47,6 +56,7 @@ def _build_parts(text: str, mode: str, language: str) -> tuple[str, str]:
         to_am = resolve_target_lang(clean, language) == "am"
         rules = [
             _AM_STYLE if to_am else _EN_STYLE,
+            _TRANSLITERATION_RULE,
             "Preserve meaning, tone, register and paragraph breaks.",
             *([_SELF_INTRO] if to_am else []),
             _NUMBERS,
@@ -71,18 +81,22 @@ def _build_parts(text: str, mode: str, language: str) -> tuple[str, str]:
     elif name == "explain":
         system = (
             f"You are a concise English and Amharic teacher.\n{_DELIMITER}\n{_PLAIN}\n"
+            f"{_TRANSLITERATION_RULE}\n"
             "Briefly give the meaning in English and in Amharic (Ge'ez script), then "
             "usage notes, then one natural example."
         )
     elif name == "chat":
         system = (
             f"You are a helpful Amharic-English assistant.\n{_DELIMITER}\n{_PLAIN}\n"
-            f"Reply in the user's language, clearly and concisely. {_NUMBERS}"
+            f"{_TRANSLITERATION_RULE}\n"
+            "Reply in the exact language the user wrote in (English if the user "
+            "writes in English, Amharic if the user writes in Amharic). "
+            f"Be clear and concise. {_NUMBERS}"
         )
     else:  # tutor
         system = (
             "You are a supportive English tutor for Amharic speakers.\n"
-            f"{_DELIMITER}\n{_PLAIN}\n"
+            f"{_DELIMITER}\n{_PLAIN}\n{_TRANSLITERATION_RULE}\n"
             "If the input is Amharic or transliterated, first give the natural English. "
             "Give brief feedback, a short Amharic explanation in Ge'ez script, one "
             "example and one practice question."
