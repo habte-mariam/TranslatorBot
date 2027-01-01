@@ -11,6 +11,10 @@ from config import (
     GEMINI_API_KEY,
     GEMINI_FALLBACK_MODEL,
     GEMINI_MODEL,
+    GROQ_API_KEY,
+    GROQ_MODEL,
+    OPENROUTER_API_KEY,
+    OPENROUTER_MODEL,
     MAX_CACHE_SIZE,
     OPENAI_API_KEY,
     OPENAI_MODEL,
@@ -216,6 +220,86 @@ def translate_with_openai(prompt: str) -> str:
     return result
 
 
+def _translate_openai_compatible(
+    prompt: str,
+    provider: str,
+    api_key: str,
+    model: str,
+    url: str,
+) -> str:
+    if not api_key:
+        raise ProviderAuthError(f"{provider} API key missing")
+
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": model,
+        "temperature": 0.1,
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    "You are a professional bilingual language assistant. "
+                    "Follow instructions accurately with clean formatting."
+                ),
+            },
+            {"role": "user", "content": prompt},
+        ],
+    }
+
+    timeout = float(API_TIMEOUT)
+    label = f"{provider.lower()}:{model}"
+    response = _post_with_retry(
+        url,
+        headers=headers,
+        payload=payload,
+        timeout=timeout,
+        label=label,
+        max_retries=0,
+    )
+
+    if response.status_code in AUTH_STATUS_CODES:
+        raise ProviderAuthError(
+            f"{provider} request failed with HTTP {response.status_code}. "
+            f"Check {provider.upper()}_API_KEY / model."
+        )
+    response.raise_for_status()
+
+    data = response.json()
+    choices = data.get("choices", [])
+    if not choices:
+        raise RuntimeError(f"{provider} returned no result")
+
+    result = (choices[0].get("message", {}).get("content", "") or "").strip()
+    if not result:
+        raise RuntimeError(f"Empty {provider} response")
+
+    record_api_call(label)
+    return result
+
+
+def translate_with_groq(prompt: str) -> str:
+    return _translate_openai_compatible(
+        prompt=prompt,
+        provider="Groq",
+        api_key=GROQ_API_KEY,
+        model=GROQ_MODEL,
+        url="https://api.groq.com/openai/v1/chat/completions",
+    )
+
+
+def translate_with_openrouter(prompt: str) -> str:
+    return _translate_openai_compatible(
+        prompt=prompt,
+        provider="OpenRouter",
+        api_key=OPENROUTER_API_KEY,
+        model=OPENROUTER_MODEL,
+        url="https://openrouter.ai/api/v1/chat/completions",
+    )
+
+
 def translate_with_gemini(prompt: str, validator=None) -> str:
     if not GEMINI_API_KEY:
         raise ProviderAuthError("Gemini API key missing")
@@ -328,11 +412,19 @@ def generate_ai_response(prompt: str, validator=None) -> str:
         providers = ["openai"]
     elif TRANSLATION_PROVIDER == "gemini":
         providers = ["gemini"]
+    elif TRANSLATION_PROVIDER == "groq":
+        providers = ["groq"]
+    elif TRANSLATION_PROVIDER == "openrouter":
+        providers = ["openrouter"]
     else:
-        if OPENAI_API_KEY:
-            providers.append("openai")
         if GEMINI_API_KEY:
             providers.append("gemini")
+        if GROQ_API_KEY:
+            providers.append("groq")
+        if OPENROUTER_API_KEY:
+            providers.append("openrouter")
+        if OPENAI_API_KEY:
+            providers.append("openai")
 
     if not providers:
         record_error()
@@ -357,6 +449,23 @@ def generate_ai_response(prompt: str, validator=None) -> str:
                 return result
             if provider == "gemini":
                 return translate_with_gemini(prompt, validator=validator)
+            if provider in ("groq", "openrouter"):
+                result = (
+                    translate_with_groq(prompt)
+                    if provider == "groq"
+                    else translate_with_openrouter(prompt)
+                )
+                if validator is not None:
+                    cleaned, issue = validator(result)
+                    if issue is not None:
+                        logger.warning(
+                            "%s output rejected by guard (%s); not caching",
+                            provider,
+                            issue,
+                        )
+                        raise RuntimeError(f"{provider} output rejected: {issue}")
+                    return cleaned
+                return result
 
         except ProviderAuthError as error:
             logger.warning("%s auth error: %s", provider, error)
