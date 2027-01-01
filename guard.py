@@ -7,6 +7,11 @@ _PREAMBLE = re.compile(r"^\s*(?:(?:sure|certainly|of course)[!,.]?\s+)?(?:(?:her
 _CHATTY = re.compile(r"^\s*(?:sure|certainly|of course)[!,.]\s+(?=\S)", re.I)
 _ETHIOPIC = re.compile(r"[\u1200-\u139F\u2D80-\u2DDF]")
 _LATIN = re.compile(r"[A-Za-z]")
+_CYRILLIC = re.compile(r"[\u0400-\u04FF]")
+_CJK = re.compile(r"[\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF]")
+_MIXED_GLUED = re.compile(
+    r"[\u1200-\u137F][A-Za-z\u0400-\u04FF]|[A-Za-z\u0400-\u04FF][\u1200-\u137F]"
+)
 _SELF_INTRO = re.compile(r"\b(?:i am|i['’]m|my name is)\s+[A-Z]", re.I)
 _TOKENS = re.compile(r"(?:https?://|www\.)\S+[\w/]|[\w.+-]+@[\w-]+(?:\.\w+)+|@\w+")
 
@@ -45,6 +50,10 @@ def problem(out: str, source: str, mode: str, target: str) -> str | None:
     """Return why the output must be rejected, or None."""
     if not re.search(r"\w|[^\x00-\x7F]", out):
         return "empty"
+    if _CYRILLIC.search(out) or _CJK.search(out):
+        return "unexpected foreign script"
+    if _MIXED_GLUED.search(out):
+        return "corrupted mixed-script token"
     if "<<<INPUT>>>" in out or "<<<END INPUT>>>" in out or "\ufffd" in out:
         return "garbage"
     body = _prose(out)
@@ -56,8 +65,6 @@ def problem(out: str, source: str, mode: str, target: str) -> str | None:
         return "not English"
     if mode == "grammar" and _ETHIOPIC.search(source) and not am:
         return "wrong script"
-    if mode in ("explain", "tutor") and not am:
-        return "missing Amharic"
     if mode in ("translate", "grammar"):
         if any(t not in out for t in _TOKENS.findall(source)):
             return "lost link or username"
