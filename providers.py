@@ -17,6 +17,7 @@ from config import (
     TRANSLATION_PROVIDER,
     resolve_target_lang,
 )
+from guard import clean_output, problem
 from prompts import build_prompt
 
 logger = logging.getLogger("LanguageAssistant.Providers")
@@ -55,9 +56,11 @@ def get_cache_size() -> int:
 def _is_on_cooldown(label: str) -> bool:
     return time.monotonic() < _MODEL_COOLDOWNS.get(label, 0.0)
 
+
 def _mark_cooldown(label: str, seconds: float = RATE_LIMIT_COOLDOWN_SECONDS) -> None:
     _MODEL_COOLDOWNS[label] = time.monotonic() + seconds
-    
+
+
 def _get_gemini_models() -> list[str]:
     models: list[str] = []
     for model in (GEMINI_MODEL, GEMINI_FALLBACK_MODEL):
@@ -67,13 +70,33 @@ def _get_gemini_models() -> list[str]:
     return models
 
 
+def _format_history(history) -> str:
+    if not history:
+        return ""
+    turns = list(history)[-6:]
+    lines: list[str] = []
+    for entry in turns:
+        if hasattr(entry, "original_text") and hasattr(entry, "result_text"):
+            user_msg, bot_msg = entry.original_text, entry.result_text
+        elif isinstance(entry, dict):
+            user_msg = entry.get("original_text", "")
+            bot_msg = entry.get("result_text", "")
+        else:
+            continue
+        if user_msg or bot_msg:
+            lines.append(f"User: {user_msg}\nAssistant: {bot_msg}")
+    if not lines:
+        return ""
+    return "Recent conversation:\n" + "\n".join(lines) + "\n\n"
+
+
 def _post_with_retry(
     url: str,
     headers: dict[str, str],
     payload: dict,
     timeout: float,
     label: str,
-    max_retries: int = 1,
+    max_retries: int = 0,
     retry_on_429: bool = True,
 ) -> requests.Response:
     last_error: Exception | None = None
@@ -160,7 +183,7 @@ def translate_with_openai(prompt: str) -> str:
         payload=payload,
         timeout=timeout,
         label=f"openai:{OPENAI_MODEL}",
-        max_retries=1,
+        max_retries=0,
     )
 
     if response.status_code == 400 and "temperature" in response.text.lower():
@@ -193,7 +216,7 @@ def translate_with_openai(prompt: str) -> str:
     return result
 
 
-def translate_with_gemini(prompt: str) -> str:
+def translate_with_gemini(prompt: str, validator=None) -> str:
     if not GEMINI_API_KEY:
         raise ProviderAuthError("Gemini API key missing")
 
@@ -212,7 +235,7 @@ def translate_with_gemini(prompt: str) -> str:
 
     last_error: Exception | None = None
     active_models = [m for m in models if not _is_on_cooldown(f"gemini:{m}")] or models
-    
+
     for idx, model_name in enumerate(active_models):
         has_fallback = idx < len(active_models) - 1
         url = (
@@ -229,7 +252,7 @@ def translate_with_gemini(prompt: str) -> str:
                 payload=payload,
                 timeout=timeout,
                 label=f"gemini:{model_name}",
-                max_retries=1,
+                max_retries=0,
                 retry_on_429=not has_fallback,
             )
 
@@ -239,7 +262,7 @@ def translate_with_gemini(prompt: str) -> str:
                     "Check GEMINI_API_KEY / request."
                 )
             if response.status_code == 429:
-               _mark_cooldown(f"gemini:{model_name}") 
+                _mark_cooldown(f"gemini:{model_name}")
             response.raise_for_status()
 
             data = response.json()
@@ -255,6 +278,17 @@ def translate_with_gemini(prompt: str) -> str:
                 raise RuntimeError(
                     f"Empty Gemini ({model_name}) response: {_describe_gemini_block(data)}"
                 )
+
+            if validator is not None:
+                cleaned, issue = validator(result)
+                if issue is not None:
+                    logger.warning(
+                        "Gemini model %s output rejected by guard (%s); not caching",
+                        model_name,
+                        issue,
+                    )
+                    raise RuntimeError(f"Gemini ({model_name}) output rejected: {issue}")
+                result = cleaned
 
             record_api_call(f"gemini:{model_name}")
             return result
@@ -287,7 +321,7 @@ def translate_with_gemini(prompt: str) -> str:
     raise RuntimeError("All Gemini models failed")
 
 
-def generate_ai_response(prompt: str) -> str:
+def generate_ai_response(prompt: str, validator=None) -> str:
     providers: list[str] = []
 
     if TRANSLATION_PROVIDER == "openai":
@@ -310,9 +344,19 @@ def generate_ai_response(prompt: str) -> str:
         try:
             logger.info("Using AI provider: %s", provider)
             if provider == "openai":
-                return translate_with_openai(prompt)
+                result = translate_with_openai(prompt)
+                if validator is not None:
+                    cleaned, issue = validator(result)
+                    if issue is not None:
+                        logger.warning(
+                            "OpenAI output rejected by guard (%s); not caching",
+                            issue,
+                        )
+                        raise RuntimeError(f"OpenAI output rejected: {issue}")
+                    return cleaned
+                return result
             if provider == "gemini":
-                return translate_with_gemini(prompt)
+                return translate_with_gemini(prompt, validator=validator)
 
         except ProviderAuthError as error:
             logger.warning("%s auth error: %s", provider, error)
@@ -335,12 +379,12 @@ def generate_ai_response(prompt: str) -> str:
     raise RuntimeError("All configured AI providers failed: " + ", ".join(errors))
 
 
-async def process_text(text: str, mode: str, language: str) -> str:
+async def process_text(text: str, mode: str, language: str, history=None) -> str:
     clean = text.strip()
+    target = resolve_target_lang(clean, language) if mode == "translate" else ""
 
     key: tuple | None = None
     if mode == "translate":
-        target = resolve_target_lang(clean, language)
         key = (mode, target, clean)
         cached = cache_get(key)
         if cached is not None:
@@ -348,9 +392,18 @@ async def process_text(text: str, mode: str, language: str) -> str:
             return cached
 
     prompt = build_prompt(clean, mode, language)
-    result = await asyncio.to_thread(generate_ai_response, prompt)
+    if history and mode in ("chat", "tutor"):
+        history_block = _format_history(history)
+        if history_block:
+            prompt = history_block + prompt
 
-    if key is not None:
+    def _validate(raw: str) -> tuple[str, str | None]:
+        cleaned = clean_output(raw, mode, clean)
+        return cleaned, problem(cleaned, clean, mode, target)
+
+    result = await asyncio.to_thread(generate_ai_response, prompt, _validate)
+
+    if key is not None and not problem(result, clean, mode, target):
         cache_set(key, result)
 
     return result
