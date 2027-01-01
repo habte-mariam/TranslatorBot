@@ -186,7 +186,6 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "/history - Translation history\n"
         "/clearhistory - Clear history\n"
         "/help - Help\n\n"
-        "👨‍💻 Developed by Habtie Tesfaw | ሐብቴ ተስፋው"
     )
     await update.message.reply_text(welcome, reply_markup=mode_keyboard(mode))
 
