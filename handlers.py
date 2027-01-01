@@ -34,6 +34,44 @@ FAILURE_TEXT = "ይቅርታ፣ አሁን ጥያቄዎን ማስኬድ አልቻ
 NO_RESULT_TEXT = "ምላሽ አልተገኘም።"
 TOO_LONG_TEXT = "ጽሑፉ በጣም ረጅም ነው። እስከ {limit} characters ድረስ ብቻ ይላኩ።"
 
+_DEVELOPER_PATTERNS = (
+    "developeru",
+    "azegach",
+    "azegaju",
+    "man new yeseraw",
+    "man new yeserah",
+    "man serah",
+    "man seraw",
+    "who made you",
+    "who built you",
+    "who created you",
+    "who is your developer",
+    "who is the developer",
+    "your developer",
+    "ማን ሰራህ",
+    "ማን ሰራው",
+    "አዘጋጅህ",
+    "አዘጋጁ ማን",
+    "ዴቨሎፐር",
+)
+
+
+def _maybe_identity_reply(text: str) -> str | None:
+    lower = text.strip().lower()
+    if any(p in lower for p in _DEVELOPER_PATTERNS):
+        if any("\u1200" <= ch <= "\u137F" for ch in text) or any(
+            k in lower for k in ("developeru", "azegach", "azegaju", "man new", "man sera")
+        ):
+            return (
+                "ይህንን ቦት የሰራውና ያዘጋጀው Habtie Tesfaw (ሐብቴ ተስፋው) ነው። "
+                "እኔ በእንግሊዝኛ እና በአማርኛ የምረዳዎ AI Language Assistant ነኝ።"
+            )
+        return (
+            "This bot was created and developed by Habtie Tesfaw (ሐብቴ ተስፋው). "
+            "I'm your bilingual English–Amharic AI Language Assistant."
+        )
+    return None
+
 
 def _keyboard(options: dict[str, str], current: str, prefix: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
@@ -240,6 +278,16 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     user_id = update.effective_user.id
     language, mode = await asyncio.to_thread(get_user_settings, user_id)
     record_request(mode, user_id)
+
+    if mode in ("chat", "tutor"):
+        identity_reply = _maybe_identity_reply(text)
+        if identity_reply is not None:
+            try:
+                await asyncio.to_thread(save_history, user_id, text, identity_reply, mode)
+            except Exception:
+                logger.exception("Failed to save history for user %s", user_id)
+            await update.message.reply_text(identity_reply)
+            return
 
     status = await update.message.reply_text("⏳ AI is processing your request...")
 
