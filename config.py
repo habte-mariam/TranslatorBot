@@ -34,10 +34,15 @@ GEMINI_MODEL = (
     .removeprefix("models/")
 )
 GEMINI_FALLBACK_MODEL = (
-    os.getenv("GEMINI_FALLBACK_MODEL", "gemini-2.0-flash")
+    os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite")
     .strip()
     .removeprefix("models/")
 )
+
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
+OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
+OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "openrouter/free").strip()
 
 TRANSLATION_PROVIDER = os.getenv("TRANSLATION_PROVIDER", "auto").strip().lower()
 
