@@ -243,8 +243,16 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     status = await update.message.reply_text("⏳ AI is processing your request...")
 
+    recent_history = None
+    if mode in ("chat", "tutor"):
+        try:
+            entries = await asyncio.to_thread(get_history, user_id)
+            recent_history = list(reversed(entries[:6]))
+        except Exception:
+            logger.exception("Failed to load recent history for user %s", user_id)
+
     try:
-        result = await process_text(text, mode, language)
+        result = await process_text(text, mode, language, history=recent_history)
     except Exception:
         logger.exception("Message processing failed for user %s", user_id)
         await _safe_edit(status, FAILURE_TEXT)
