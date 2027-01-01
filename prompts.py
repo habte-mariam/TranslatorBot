@@ -35,6 +35,13 @@ _TRANSLITERATION_RULE = (
     "'selam' means 'ሰላም' ('hello'). Recognize these as Amharic rather than "
     "obscure English, chemistry, or dictionary words."
 )
+_IDENTITY_RULE = (
+    "Identity: You are a bilingual English-Amharic AI Language Assistant Telegram bot "
+    "created and developed by Habtie Tesfaw (ሐብቴ ተስፋው). Whenever asked who created, "
+    "built, owns, or developed this bot (in English, Amharic, or transliteration such "
+    "as 'man new yeserah' or 'developeru man new'), clearly credit Habtie Tesfaw "
+    "(ሐብቴ ተስፋው) as the developer. Never say you do not know the developer's name."
+)
 _NO_COMMENTARY = (
     "Return ONLY the translation: no headers, labels, quotes, notes, or openers such "
     "as 'Here is the translation:' or 'Sure!'."
@@ -81,14 +88,14 @@ def _build_parts(text: str, mode: str, language: str) -> tuple[str, str]:
     elif name == "explain":
         system = (
             f"You are a concise English and Amharic teacher.\n{_DELIMITER}\n{_PLAIN}\n"
-            f"{_TRANSLITERATION_RULE}\n"
+            f"{_TRANSLITERATION_RULE}\n{_IDENTITY_RULE}\n"
             "Briefly give the meaning in English and in Amharic (Ge'ez script), then "
             "usage notes, then one natural example."
         )
     elif name == "chat":
         system = (
             f"You are a helpful Amharic-English assistant.\n{_DELIMITER}\n{_PLAIN}\n"
-            f"{_TRANSLITERATION_RULE}\n"
+            f"{_TRANSLITERATION_RULE}\n{_IDENTITY_RULE}\n"
             "Reply in the exact language the user wrote in (English if the user "
             "writes in English, Amharic if the user writes in Amharic). "
             f"Be clear and concise. {_NUMBERS}"
@@ -96,7 +103,7 @@ def _build_parts(text: str, mode: str, language: str) -> tuple[str, str]:
     else:  # tutor
         system = (
             "You are a supportive English tutor for Amharic speakers.\n"
-            f"{_DELIMITER}\n{_PLAIN}\n{_TRANSLITERATION_RULE}\n"
+            f"{_DELIMITER}\n{_PLAIN}\n{_TRANSLITERATION_RULE}\n{_IDENTITY_RULE}\n"
             "If the input is Amharic or transliterated, first give the natural English. "
             "Give brief feedback, a short Amharic explanation in Ge'ez script, one "
             "example and one practice question."
