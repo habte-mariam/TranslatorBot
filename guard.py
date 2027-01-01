@@ -10,7 +10,7 @@ _LATIN = re.compile(r"[A-Za-z]")
 _CYRILLIC = re.compile(r"[\u0400-\u04FF]")
 _CJK = re.compile(r"[\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF]")
 _MIXED_GLUED = re.compile(
-    r"[\u1200-\u137F][A-Za-z\u0400-\u04FF]|[A-Za-z\u0400-\u04FF][\u1200-\u137F]"
+    r"[\u1200-\u137F][a-z\u0400-\u04FF]|[a-z\u0400-\u04FF][\u1200-\u137F]"
 )
 _SELF_INTRO = re.compile(r"\b(?:i am|i['’]m|my name is)\s+[A-Z]", re.I)
 _TOKENS = re.compile(r"(?:https?://|www\.)\S+[\w/]|[\w.+-]+@[\w-]+(?:\.\w+)+|@\w+")
