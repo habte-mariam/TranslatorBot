@@ -1,6 +1,7 @@
 import html
 import logging
 import os
+import re
 import threading
 import time
 from collections import Counter
@@ -22,30 +23,33 @@ _STATS: dict = {
 
 
 def _parse_admin_ids(raw: str) -> frozenset[int]:
-    ids: set[int] = set()
-    for part in raw.split(","):
-        part = part.strip()
-        if not part:
-            continue
-        if part.isdigit():
-            ids.add(int(part))
-        else:
-            logger.warning("Ignoring invalid ADMIN_USER_ID entry: %r", part)
+    if not raw:
+        return frozenset()
+    ids = set()
+    for part in re.split(r"[\s,;]+", raw.strip().strip("[]")):
+        cleaned = part.strip().strip("'\"")
+        if cleaned.isdigit():
+            ids.add(int(cleaned))
     return frozenset(ids)
 
 
-_ADMIN_IDS: frozenset[int] = _parse_admin_ids(os.getenv("ADMIN_USER_ID", ""))
-if not _ADMIN_IDS:
-    logger.warning("ADMIN_USER_ID is not set; /status is disabled for all users.")
+def get_admin_ids() -> frozenset[int]:
+    combined = ",".join([
+        os.getenv("ADMIN_USER_ID", ""),
+        os.getenv("ADMIN_ID", ""),
+        os.getenv("ADMIN_IDS", ""),
+    ])
+    return _parse_admin_ids(combined)
 
 
 def get_admin_user_ids() -> frozenset[int]:
-    return _ADMIN_IDS
+    return get_admin_ids()
 
 
 def is_admin(user_id: int | None) -> bool:
-    # Fail closed: no configured admins means nobody is an admin.
-    return user_id is not None and user_id in _ADMIN_IDS
+    if user_id is None:
+        return False
+    return int(user_id) in get_admin_ids()
 
 
 def record_request(mode: str, user_id: int | None = None) -> None:
