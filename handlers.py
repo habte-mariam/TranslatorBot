@@ -119,26 +119,26 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     language, mode = await asyncio.to_thread(get_user_settings, update.effective_user.id)
 
-    welcome = f"""
-ሰላም! Welcome to AI Language Assistant.
-
-እኔ የAI ቋንቋ ረዳትዎ ነኝ።
-አሁን ያለው Mode: {MODES.get(mode, mode)}
-አሁን ያለው Language: {LANGUAGES.get(language, language)}
-
-ከታች ያሉትን አገልግሎቶች መጠቀም ይችላሉ፦
-🌍 Translation
-✍ Grammar Correction
-📖 Explain Text
-💬 AI Chat
-🎓 English Tutor
-
-/mode - Change AI mode
-/lang - Change language
-/history - Translation history
-/clearhistory - Clear history
-/help - Help
-"""
+    welcome = (
+        "👋 እንኳን ወደ AI Language Assistant በደህና መጡ!\n"
+        "Welcome to your bilingual English ↔ Amharic Assistant!\n\n"
+        f"• Current Mode: {MODES.get(mode, mode)}\n"
+        f"• Language: {LANGUAGES.get(language, language)}\n\n"
+        "Available modes:\n"
+        "• Translate (English ↔ Amharic)\n"
+        "• Grammar & Spelling Check\n"
+        "• Explain Words & Phrases\n"
+        "• AI Chat (Remembers your conversation!)\n"
+        "• English Tutor\n\n"
+        "Send any text to get started, or pick a mode below.\n"
+        "ማንኛውንም ጽሑፍ ይላኩ ወይም ከታች ያሉትን አማራጮች ይምረጡ።\n\n"
+        "/mode - Change AI mode\n"
+        "/lang - Change language\n"
+        "/history - Translation history\n"
+        "/clearhistory - Clear history\n"
+        "/help - Help\n\n"
+        "👨‍💻 Developed by Habtie Tesfaw | ሐብቴ ተስፋው"
+    )
     await update.message.reply_text(welcome, reply_markup=mode_keyboard(mode))
 
 
